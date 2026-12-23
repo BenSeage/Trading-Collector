@@ -1,12 +1,12 @@
 # Collector 交接快照
 
-**2026-12-23，Asia/Taipei。現役 IMDC-001-r063 持續運行。r064 已封存並通過隔離驗證，尚未核准、未部署。** 本次建立獨立本機 Git 與初始提交，更新交接文件。沒有修改業務程式、發出控制命令、建構 SDK、登入、補抓、重啟或變更排程。
+**2026-12-23，Asia/Taipei。現役 IMDC-001-r063 持續運行。r064 已封存並通過隔離驗證，尚未核准、未部署。** 本次同步 GitHub、Git SHA-256 與 Claude Code 交接文件。授權僅涵蓋此次文件提交和推送。沒有修改業務程式、發出控制命令、建構 SDK、登入、補抓、重啟或變更排程。
 
 下一位先讀 [共用規範](../AGENTS.md)、[任務與驗收條件](TASKS.md)。查路徑及命令用 [架構](ARCHITECTURE.md)，理解限制用 [決策](DECISIONS.md)。用獨立根目錄 `C:\Users\bg012\trading-collector` 開啟專案。舊 `tmf-analyzer` 已隔離，勿重建。使用者上一次技術工作只要求隔離修正、驗證及單一候選。**未取得新的精確核准前，維持現役和原排程。**
 
 ## 1. 現場快照與有效範圍
 
-依 `tools/collector-operations/collector-current.json`、`releases/IMDC-001-r063/DASHBOARD_BUILD.json`、`research_live/independent_market_collector_v3/metadata/` 的 `health.json` 及 `capture_coverage.json` 唯讀核對。這些檔案持續變動。下列是本次抄錄，執行操作前必須再取樣。
+依 `tools/collector-operations/collector-current.json`、`releases/IMDC-001-r063/DASHBOARD_BUILD.json`、`research_live/independent_market_collector_v3/metadata/` 的 `health.json` 及 `capture_coverage.json` 唯讀核對。這些檔案持續變動。下表保留早先基準，表後為本次讀回。執行操作前必須再取樣。
 
 | 項目 | 讀回 |
 |---|---|
@@ -20,23 +20,47 @@
 
 [獨立化工作紀錄](../maintenance/records/detach-20261223_001/WORK_LOG.md)的 STOPPED 與 [根目錄說明](../README.md) 後段搬遷狀態是歷史快照。本輪看到後續運行實例。現役單一 Owner、無在途與可停機資格只能在切換當下重新證明。
 
-本輪 Git 作業期間 10:56:32 再讀同一 Boot，Accepted 及 CommittedEvents 同為 667,953，QueueDepth、WriterInFlight、CaptureErrors 均為 0。當時仍為 `no_eligible_TMF_date`。以上狀態不能直接用於下次操作。
+**本次 11:57:59 讀回**。同一 Boot 仍為 `RUNNING / CONNECTED`，Accepted 及 CommittedEvents 均為 837,966，QueueDepth、WriterInFlight、CaptureErrors 均為 0。歷史排程僅列 `no_eligible_TMF_date`。11:57:42 用量樣本顯示剩餘 514,430,373 bytes、保留 52,428,800、可派送 462,001,573，三類暫扣均為 0。只讀核對 `check-installed.py` 與 `release.py verify r064` 通過，維護副本仍符合完整 r064 輸入清單。
 
-## 2. Git 與未提交變更
+## 2. GitHub 與目前 Git 狀態
 
-- 2026-12-23 在獨立根目錄建立本機 `main`。首筆提交標題 `Initialize Trading Collector source and handoff baseline`。無前版 Collector Git 歷史，不匯入舊網站 Git，不設定遠端。第一次提交採本機專案署名，不改全域身分。此文件隨初始提交建立，該提交本身的完整雜湊以下方根提交命令讀取，日後另讀當下 HEAD。
-- 初始範圍共 112 個文件或程式檔，其中 `maintenance/source` 86 個。其餘 412 份建置輸入依 [Git 範圍](ARCHITECTURE.md) 留在本機。初始提交前沒有既有 Git 差異。後續交接記錄當時 HEAD、已暫存、未暫存和未追蹤項。忽略的檔案另查。確認正確根目錄再執行。
+| 欄位 | 2026-12-23 11:56 臺北，編輯本次交接文件前 |
+|---|---|
+| 倉庫 | [BenSeage/Trading-Collector](https://github.com/BenSeage/Trading-Collector) |
+| 本機遠端 | `trading-collector`，fetch 及 push 均指向 `https://github.com/BenSeage/Trading-Collector.git` |
+| 分支 | GitHub 預設 `main`，本機 `main` 追蹤 `trading-collector/main` |
+| 物件格式 | 本機及遠端均為 `sha256`，完整提交 ID 為 64 個十六進位字元 |
+| 同步基線 | 當時 HEAD、上游、GitHub `refs/heads/main` 均為 [`4185f682959457767eb897409285928943da26fc0f3539dfc291ecbfb30d7b96`](https://github.com/BenSeage/Trading-Collector/commit/4185f682959457767eb897409285928943da26fc0f3539dfc291ecbfb30d7b96) |
+| 差異 | 本機領先 0、落後 0。已暫存、未暫存及可見未追蹤檔均為 0。112 個追蹤檔。 |
+
+上表固定記錄編輯前的提交，後續文件提交及新工作會使 HEAD 前進。接手時以下列唯讀命令取得當下完整值，勿將表中 ID 當成必須回退的版本。
 
 ```powershell
 git rev-parse --show-toplevel
+git rev-parse --show-object-format
 git branch --show-current
 git rev-parse HEAD
-git rev-list --max-parents=0 HEAD
+git rev-parse --abbrev-ref '@{upstream}'
+git rev-parse '@{upstream}'
+git rev-list --left-right --count 'HEAD...@{upstream}'
 git status --short --branch -uall
 git diff --stat
 git diff --cached --stat
 git remote
+git ls-remote --symref --exit-code trading-collector HEAD refs/heads/main
 ```
+
+`rev-list` 左數為本機獨有、右數為上游獨有，使用的是本機記錄的上游。最後一行才讀取 GitHub 當前值，須與本機 HEAD 交叉比對。網路或驗證失敗時標為遠端待確認。首次使用不同名稱的 clone 時換成實際遠端。已有未提交工作或歷史分歧先釐清，不自動覆蓋。
+
+### 遷移留證與 Claude Code 接手範圍
+
+- 初始提交 `Initialize Trading Collector source and handoff baseline` 的舊 SHA-1 ID 為 `1e696adfe0bb255902ea7b2c2da04d4091fa5a21`。轉換後為上表 SHA-256 根提交。原 Git 與 [遷移收據](../maintenance/records/git-migration_20261223_001/pushed.json) 僅存本機 `maintenance/records/git-migration_20261223_001/`，備份名 `original-sha1.git`。不要拿備份推送或回蓋現行 `.git`。
+- 以新暫存目錄從 GitHub 取得 `main`，確認 SHA-256、上游、清潔工作樹及 112 檔位元組一致。六份文件齊全，[CLAUDE.md](../CLAUDE.md) 的 `@AGENTS.md` 與四份文件路徑可解析。73 份 Python 檔通過 AST 語法解析。未執行這些模組或重新跑產品回歸。
+- 本機確認 Claude 桌面版 19.9903.1.0 已安裝，未找到 PATH 上的獨立 `claude` 命令。直接用桌面 Code 選已備齊資料的本機根目錄。尚未在使用者的 Claude 會話驗證指令實際載入、登入狀態或模型操作。首次核對見 T09。
+- `maintenance/source` 追蹤 86 檔，另 412 份建置輸入留在本機。乾淨 clone 只適合追蹤檔開發與靜態核對。[本機才有的輸入](ARCHITECTURE.md) 及收據連結無法從 GitHub 還原。缺件時不要重抓行情或將忽略項加入 Git。
+- 本次提交範圍為 `AGENTS.md`、`CLAUDE.md`、`docs/ARCHITECTURE.md`、`docs/DECISIONS.md`、`docs/HANDOFF.md`、`docs/TASKS.md`。下次交接再更新取樣時間、實際 HEAD、遠端值和未提交差異。
+
+### 產品清單與 Git 差異分開判讀
 
 - 下列相對 r063 的 12 項差異屬產品清單比較，不表示 Git 尚有 12 項未提交。
 - 本次依 `maintenance/build.py` 的 `inventory` 比較 [source-base.json](../maintenance/source-base.json) 497 檔與 `maintenance/source` 498 檔。實檔等於 [r064 輸入](../maintenance/records/night64/delivery/inputs.json)，相對基線 **11 改、1 新、0 刪**，與 [CHANGES.json](../maintenance/records/night64/delivery/CHANGES.json) 及 [r064.diff](../maintenance/records/night64/delivery/r064.diff) 對應。未發現封存後的維護原始碼漂移。此結論不覆蓋持續寫入的行情、未列入清單的研究或所有本機檔案。

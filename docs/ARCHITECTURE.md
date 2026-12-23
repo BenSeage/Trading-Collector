@@ -50,6 +50,19 @@
 
 ## Git 可還原的範圍
 
+[GitHub](https://github.com/BenSeage/Trading-Collector) 與本機同為 Git SHA-256 格式。Git 提交、產品 Source、Dashboard Build、封存包和提案的摘要分別計算，不可互換。現有完整工作區直接開啟，不要在其內再次 clone。
+
+新機只取程式時，在另一個空白工作位置執行下列命令。這組指令指定與此機相同的遠端別名。用一般 GitHub 預設 clone 時別名可能是 `origin`。先取實際值再操作。
+
+```powershell
+git clone --origin trading-collector --branch main --single-branch https://github.com/BenSeage/Trading-Collector.git trading-collector
+Set-Location -LiteralPath .\trading-collector
+git rev-parse --show-object-format
+git status --short --branch
+```
+
+交接時使用 Git for Windows 2.53.0.windows.3 成功取得 `sha256` 工作副本。應從遠端直接 clone，勿先以預設 SHA-1 初始化後再接遠端。若用戶端無法辨認格式，先檢查工具版本，勿刪除本機 Git 或改寫遠端歷史。
+
 [.gitignore](../.gitignore) 只收開發用原始碼、Dashboard 原始資產與依賴鎖、Windows 模板原始碼、建置／檢查腳本、指定離線測試、唯讀月份工具與文件。`maintenance/toolchain.json` 只存工具指紋。`tools` 下的正式啟停、關機及 Tray 執行檔案不由 Git 覆蓋。舊證據連結在完整本機工作區可讀，單獨 clone 不含這些檔案。
 
 **僅有 Git 副本不能直接建置或啟動。** 本機另保留 `maintenance/baseline.json`、`baseline.zip`、`source-base.json`、鎖定工具鏈及 runtime。完整開發輸入還包括本機政策、盤曆、用途資料、設定綁定、Tray 執行檔，以及兩個純資料模組 `chart_use.py`、`night_receipts.py`。這兩檔內含真實價量，只有本機封存保留。按原版本的完整 `inputs.json` 及核准來源核對後，才可在隔離副本執行對應建置或測試。缺件時回報缺失，勿補假檔、重抓行情或移植舊授權。
