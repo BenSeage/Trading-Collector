@@ -1,6 +1,6 @@
 # Collector 交接快照
 
-**2026-12-24 00:14，Asia/Taipei。現役 IMDC-001-r063 持續運行。r064 已封存並通過隔離驗證，尚未核准、未部署。** 本次由 Claude Code 唯讀接手，再依使用者同意更新本頁與 TASKS、提交並推送 `main`。此核准只涵蓋這次兩份文件。沒有修改業務程式、發出控制命令、建構 SDK、登入、補抓、重啟或變更排程。
+**2026-12-24 00:16，Asia/Taipei。現役 IMDC-001-r063 持續運行。r064 已封存並通過隔離驗證，尚未核准、未部署。** 本次由 Claude Code 唯讀接手，再依使用者同意更新本頁與 TASKS、提交並推送 `main`。該核准已用於提交 `3c7578263b775a3cdb25d960c8233af1db4be0e027cd0ab474e004ae7253bdc9`。隨後唯讀完成 T10 查因並補寫本頁、TASKS。沒有修改業務程式、發出控制命令、建構 SDK、登入、補抓、重啟或變更排程。
 
 下一位先讀 [共用規範](../AGENTS.md)、[任務與驗收條件](TASKS.md)。查路徑及命令用 [架構](ARCHITECTURE.md)，理解限制用 [決策](DECISIONS.md)。用獨立根目錄 `C:\Users\bg012\trading-collector` 開啟專案。舊 `tmf-analyzer` 已隔離，勿重建。使用者上一次技術工作只要求隔離修正、驗證及單一候選。**未取得新的精確核准前，維持現役和原排程。**
 
@@ -14,7 +14,7 @@
 | 安裝 Dashboard Build | `36717ca4ad2a22ca88373bdf932a9b15b1d12ebc9fa71dacbd9473613e7aa1ef`，沿用 12/23 比對，本次未重核 |
 | Owner 健康檔，00:14:03 | `RUNNING / CONNECTED`，PID 5180，Run `IMDC_R063_BOOT_20261223T000414Z_ca1cd355`，Boot `16b21d171c9a4bf688636b5de44c2068`。與前次交接為同一 Boot。不據此授權停止。 |
 | 持久化 | 00:11:21 Accepted 與 CommittedEvents 均為 2,208,051，QueueDepth、WriterInFlight 為 0。00:14:03 為 2,214,144／2,214,139，差額 5 筆即 WriterInFlight。CaptureErrors 均為 0。00:11 時 MXFA7、TMFA7、TXFA7 的 Tick、BidAsk 都有當下時戳。未驗整盤連續性。 |
-| 缺口掃描 | 12/24 00:01:11 與 00:11:12 兩次 `capture_coverage.json` 均為 `PARTIAL`，各耗時約 55 秒。`source_review` 對現役 Run 列出 `capture_read_deadline`、`capture_partition_budget` 及 `coverage_worker_deadline`，後一次另有 `interrupted`。00:10:48 健康檔曾列 `history_writer_backlog`，00:14:03 已清除。原因未查，見 [T10](TASKS.md)。 |
+| 缺口掃描 | 12/24 00:01:11 與 00:11:12 兩次 `capture_coverage.json` 均為 `PARTIAL`，各耗時約 55 秒。`source_review` 對現役 Run 列出 `capture_read_deadline`、`capture_partition_budget` 及 `coverage_worker_deadline`，後一次另有 `interrupted`。00:10:48 健康檔曾列 `history_writer_backlog`，00:14:03 已清除。查因結果見 [T10](TASKS.md)，修正登記為 T12。 |
 | 歷史工作 | 00:14:03 為 `history_owner_busy`、`queue_not_drained_or_unsafe`、`no_eligible_TMF_date`。`history_paused`、`history_processing` 於 00:10 均為 false。最近一筆 Request `cb6326d746574a1893f0d137c5090c60`，日期 12/23，12/23 13:56 回應，`COMMITTED`，驗證為 `PARTIAL`，屬 r063 產生。盤別及未完整原因待確認。 |
 | 用量樣本，00:13:54 | 上限 524,288,000、已用 32,547,944、剩餘 491,740,056、安全保留 52,428,800、可派送 439,311,256 bytes。在途、未明、觀測暫扣均為 0。不可沿用此次取樣放行未來工作。 |
 | 健康檔寫入 | `HealthPublishFailures=1`，首次錯誤 `PermissionError`，發生時間未記錄於所讀欄位。之後健康檔持續更新。 |
@@ -107,7 +107,7 @@ Source 與 Build 按各自 `files` 排序、緊湊 JSON、UTF-8、保留非 ASCI
 
 **沿用隔離結果**，2026-12-23 08:48–08:53 臺北。[19 項邊界與反例](../maintenance/records/night64/delivery/safety.json)使用中間槽，與最終槽 55 份 Python 相同。[24 項整合](../maintenance/records/night64/delivery/tests.json) 與 [背景程序重開](../maintenance/records/night64/delivery/observer.json) 通過，涵蓋冪等、回滾、來源失配、未明、防重送。背景輸入採 r063 保存觀測與抽表副本。[HTTP／SSE](../maintenance/records/night64/delivery/http.json)、[Brave](../maintenance/records/night64/delivery/browser.json) 和[畫面](../maintenance/records/night64/delivery/history.png) 是隔離服務。首次無頭截圖逾時後以實際 DOM 取證。另修正副本 `native_records` 冷查詢掃 publication 的計畫，不宣稱已消除所有 SQLITE_INTERRUPT。
 
-**仍待確認**。r064 未在現役掃描、未觀察自然新案。舊六夜盤的待證狀態會變動，見 [T05](TASKS.md)。切換前以最新實檔核對，既有舊案不重抓。下一步是以唯讀方式查 T10 的掃描逾時，再準備 T02 的切換時段供使用者核准。
+**仍待確認**。r064 未在現役掃描、未觀察自然新案。舊六夜盤的待證狀態會變動，見 [T05](TASKS.md)。切換前以最新實檔核對，既有舊案不重抓。T10 查因已完成，不構成 T02 的阻擋。下一步是由使用者決定 [T02 的時段提案](TASKS.md)，再備妥並隔離驗證 r064 專用切換工具。
 
 ## 5. 下次更新格式
 
