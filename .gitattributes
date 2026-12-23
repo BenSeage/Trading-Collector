@@ -1,0 +1,3 @@
+# Preserve exact input hashes on Windows, including CRLF launchers and UTF-8 BOMs.
+# Keep Git's normal text diffs; disable all automatic end-of-line conversion.
+* -text
