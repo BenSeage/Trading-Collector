@@ -1,6 +1,6 @@
 # Collector 交接快照
 
-**2026-12-24 00:16，Asia/Taipei。現役 IMDC-001-r063 持續運行。r064 已封存並通過隔離驗證，尚未核准、未部署。** 本次由 Claude Code 唯讀接手，再依使用者同意更新本頁與 TASKS、提交並推送 `main`。該核准已用於提交 `3c7578263b775a3cdb25d960c8233af1db4be0e027cd0ab474e004ae7253bdc9`。隨後唯讀完成 T10 查因並補寫本頁、TASKS。沒有修改業務程式、發出控制命令、建構 SDK、登入、補抓、重啟或變更排程。
+**2026-12-24 00:45，Asia/Taipei。現役 IMDC-001-r063 持續運行。r064 已封存並通過隔離驗證，切換工具已備妥並通過隔離測試。使用者決定延後切換，尚未核准、未部署。** 本次由 Claude Code 唯讀接手，再依使用者同意更新本頁與 TASKS、提交並推送 `main`。該核准已用於提交 `3c7578263b775a3cdb25d960c8233af1db4be0e027cd0ab474e004ae7253bdc9`。隨後唯讀完成 T10 查因並補寫本頁、TASKS，依使用者第二次同意提交為 `a951eee845fc997c7519fc4241f961a8671d4bfff73b8230915191760535156c` 並推送，該核准亦已用畢。同一次同意內的 [r064 切換工具](../maintenance/records/switch64_20261224_001/README.md) 已製作並測試。沒有修改業務程式、發出控制命令、建構 SDK、登入、補抓、重啟或變更排程。
 
 下一位先讀 [共用規範](../AGENTS.md)、[任務與驗收條件](TASKS.md)。查路徑及命令用 [架構](ARCHITECTURE.md)，理解限制用 [決策](DECISIONS.md)。用獨立根目錄 `C:\Users\bg012\trading-collector` 開啟專案。舊 `tmf-analyzer` 已隔離，勿重建。使用者上一次技術工作只要求隔離修正、驗證及單一候選。**未取得新的精確核准前，維持現役和原排程。**
 
@@ -60,7 +60,7 @@ git ls-remote --symref --exit-code trading-collector HEAD refs/heads/main
 - 以新暫存目錄從 GitHub 取得 `main`，確認 SHA-256、上游、清潔工作樹及 112 檔位元組一致。六份文件齊全，[CLAUDE.md](../CLAUDE.md) 的 `@AGENTS.md` 與四份文件路徑可解析。73 份 Python 檔通過 AST 語法解析。未執行這些模組或重新跑產品回歸。
 - 本機確認 Claude 桌面版 19.9903.1.0 已安裝，未找到 PATH 上的獨立 `claude` 命令。直接用桌面 Code 選已備齊資料的本機根目錄。2026-12-24 首次 Claude Code 會話已確認 `CLAUDE.md` 與 `AGENTS.md` 載入，並完成本機 Git、遠端與版本核對，見 T09。
 - `maintenance/source` 追蹤 86 檔，另 412 份建置輸入留在本機。乾淨 clone 只適合追蹤檔開發與靜態核對。[本機才有的輸入](ARCHITECTURE.md) 及收據連結無法從 GitHub 還原。缺件時不要重抓行情或將忽略項加入 Git。
-- 本次提交範圍為 `docs/HANDOFF.md`、`docs/TASKS.md`。下次交接再更新取樣時間、實際 HEAD、遠端值和未提交差異。
+- 前兩次提交範圍均為 `docs/HANDOFF.md`、`docs/TASKS.md`。下次交接再更新取樣時間、實際 HEAD、遠端值和未提交差異。
 
 ### 產品清單與 Git 差異分開判讀
 
@@ -107,7 +107,9 @@ Source 與 Build 按各自 `files` 排序、緊湊 JSON、UTF-8、保留非 ASCI
 
 **沿用隔離結果**，2026-12-23 08:48–08:53 臺北。[19 項邊界與反例](../maintenance/records/night64/delivery/safety.json)使用中間槽，與最終槽 55 份 Python 相同。[24 項整合](../maintenance/records/night64/delivery/tests.json) 與 [背景程序重開](../maintenance/records/night64/delivery/observer.json) 通過，涵蓋冪等、回滾、來源失配、未明、防重送。背景輸入採 r063 保存觀測與抽表副本。[HTTP／SSE](../maintenance/records/night64/delivery/http.json)、[Brave](../maintenance/records/night64/delivery/browser.json) 和[畫面](../maintenance/records/night64/delivery/history.png) 是隔離服務。首次無頭截圖逾時後以實際 DOM 取證。另修正副本 `native_records` 冷查詢掃 publication 的計畫，不宣稱已消除所有 SQLITE_INTERRUPT。
 
-**仍待確認**。r064 未在現役掃描、未觀察自然新案。舊六夜盤的待證狀態會變動，見 [T05](TASKS.md)。切換前以最新實檔核對，既有舊案不重抓。T10 查因已完成，不構成 T02 的阻擋。下一步是由使用者決定 [T02 的時段提案](TASKS.md)，再備妥並隔離驗證 r064 專用切換工具。
+**仍待確認**。r064 未在現役掃描、未觀察自然新案。舊六夜盤的待證狀態會變動，見 [T05](TASKS.md)。切換前以最新實檔核對，既有舊案不重抓。T10 查因已完成，不構成 T02 的阻擋。切換工具的測試收據為 [tests.json](../maintenance/records/switch64_20261224_001/tests.json)，測試前後現役入口、四項工作、Owner 與控制檔雜湊相同。現役自動恢復目前停用，見 [T13](TASKS.md)。使用者已將 [T02](TASKS.md) 延後，未核准任何時段，不要安排 12/25 的切換。使用者另要求檢查現有程式的邏輯漏洞與可優化處，由另一個討論串唯讀進行。
+
+**提交範圍**。使用者已同意推送，並給予[長期推送授權](../AGENTS.md)。本次提交含 `.gitignore`、`AGENTS.md`、三份文件及切換工具的 8 個檔案，追蹤檔由 112 增為 120。實際 HEAD 依第 2 節命令讀取。`BINDING.json`、`tests.json` 與執行收據不納入 Git。
 
 ## 5. 下次更新格式
 

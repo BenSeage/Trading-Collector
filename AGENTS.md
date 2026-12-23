@@ -6,16 +6,17 @@
 
 1. 確認開啟的是獨立的 `trading-collector`。先看 [目前交接](docs/HANDOFF.md) 與 [工作清單](docs/TASKS.md)，再依範圍讀 [架構與操作](docs/ARCHITECTURE.md)、[決策與反例](docs/DECISIONS.md)。專案原有的 [獨立維護說明](maintenance/README.md) 和各版封存是執行細節的依據。
 2. 先核對現場。分開讀取固定入口指向的版本、實際 Run／Boot、可編輯副本及離線槽。歷史收據只證明取樣當時，不得直接套用舊 PID、Windows 觸發時間、帳戶事實或交易時段。若不一致，列出差異，暫停受影響的現役動作。
-3. 此根有獨立 Git。先讀 `git rev-parse --show-toplevel`、`git branch --show-current`、`git rev-parse HEAD`、`git status --short --branch -uall` 及需要的差異。若開錯根或缺少 Git 資訊，先辨認副本，不代用鄰近倉庫。未經授權不提交、重設、推送或丟棄他人工作。
+3. 此根有獨立 Git。先讀 `git rev-parse --show-toplevel`、`git branch --show-current`、`git rev-parse HEAD`、`git status --short --branch -uall` 及需要的差異。若開錯根或缺少 Git 資訊，先辨認副本，不代用鄰近倉庫。提交與推送依下節的長期授權。未經授權不重設或丟棄他人工作。
 4. 區分查因、隔離實作、封存候選及現役操作。預設使用既有證據、SDK-free 測試與隔離資料，動手完成授權內的工作，不把研究計畫當作成果。已有有效驗證就沿用，針對實際變更及失敗反例補測。
 
 ## Git 的範圍
 
 - 正式遠端為 [BenSeage/Trading-Collector](https://github.com/BenSeage/Trading-Collector)，本機名稱 `trading-collector`，`main` 追蹤 `trading-collector/main`。本機及 GitHub 的 Git 物件格式均為 `sha256`。先看 `git rev-parse --show-object-format`。從其他機器接手先看實際上游，勿把預設名稱 `origin` 寫死。
-- 依 [Git 讀回流程](docs/HANDOFF.md) 確認分支、HEAD 及遠端最新值。先核對其他 Agent 尚未提交的工作，不自動 pull、重設或強制推送。需同步且已獲授權時才做 fast-forward 或一般推送。發生分歧先列出雙方提交。不要把含認證的 remote URL、個人資料或本機設定貼入文件。
+- 依 [Git 讀回流程](docs/HANDOFF.md) 確認分支、HEAD 及遠端最新值。先核對其他 Agent 尚未提交的工作，不自動 pull、重設或強制推送。需同步時只做 fast-forward 或一般推送。發生分歧先列出雙方提交。不要把含認證的 remote URL、個人資料或本機設定貼入文件。
 - [追蹤規則](.gitignore)採允許清單。新增模組、文件或測試先用 `git check-ignore -v -- <路徑>` 核對。新資料夾可能預設不可見。只逐一加入已審核的程式與文件，暫存前後檢查清單和內容。不要強制加入被忽略的檔案。
 - [檔案屬性](.gitattributes) 保留原始位元組。不得用批次換行轉換或格式化改變來源綁定。Git 僅管理開發材料，現役、資料副本、政策、資源和封存的核對仍走原流程。
-- 正式資料和 Git 共用實體根目錄，禁止在這裡執行 `git clean`、強制重設或用 checkout 取代部署。需要檢視其他版本時優先 `git show`。本次文件 commit 與 push 的授權不延伸至後續提交、推送或現役操作。
+- 正式資料和 Git 共用實體根目錄，禁止在這裡執行 `git clean`、強制重設或用 checkout 取代部署。需要檢視其他版本時優先 `git show`。提交與推送的授權不延伸至現役操作。
+- **長期推送授權**。使用者於 2026-12-24 同意「以後都自動推送」，Codex 與 Claude Code 均適用。自己完成並核對過的程式與文件，直接提交並一般推送到 `main`，不必每次詢問。推送前仍須核對追蹤清單、差異、敏感資訊與遠端最新值。不包含強制推送、改寫歷史、他人未完成的工作、放寬追蹤範圍至資料或憑證，也不包含部署、啟停、登入及排程。見 [D11](docs/DECISIONS.md)。
 
 ## 修改邊界
 

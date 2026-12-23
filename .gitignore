@@ -78,6 +78,16 @@
 !/maintenance/records/night64/poll.py
 !/maintenance/records/night64/verify_browser.py
 !/maintenance/records/night64/isolated-dom.mjs
+!/maintenance/records/switch64_20261224_001/
+/maintenance/records/switch64_20261224_001/*
+!/maintenance/records/switch64_20261224_001/README.md
+!/maintenance/records/switch64_20261224_001/switch64.py
+!/maintenance/records/switch64_20261224_001/tasks.ps1
+!/maintenance/records/switch64_20261224_001/bind_tasks.ps1
+!/maintenance/records/switch64_20261224_001/make_binding.py
+!/maintenance/records/switch64_20261224_001/run_tests.py
+!/maintenance/records/switch64_20261224_001/stub_owner.py
+!/maintenance/records/switch64_20261224_001/test_tasks.ps1
 
 # Avoid checking out files on top of the live Windows launcher and Tray.
 !/tools/
