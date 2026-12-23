@@ -1,6 +1,7 @@
 """Composition of existing Capture with one independent SDK owner; no Engine imports."""
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 import multiprocessing,threading,contextlib,json,time,uuid,os,shutil,hashlib,sys,sqlite3
 from datetime import datetime,timezone
 from . import VERSION
@@ -213,6 +214,9 @@ def maintenance_probe(marker):
     except OSError as error:return True,error
     return True,None
 
+def history_pool():
+    return ProcessPoolExecutor(max_workers=1,mp_context=multiprocessing.get_context('spawn'))
+
 class Service:
     def __init__(self,cfg,permit,state,owner,pool,calendar,run):
         self.cfg=cfg;self.permit=permit;self.state=state;self.owner=owner;self.pool=pool;self.calendar=calendar;self.run=run;self.pending=None;self.processing=None;self.paused=False;self.pause_reason='initializing';self.last_result=None
@@ -220,6 +224,19 @@ class Service:
         self.history_storage_ready=True
         self.gap_observer=None;self.current_repair=None;self.history_not_before=0
         self.last_resource_deferral=()
+        self.local_losses=0
+    def submit_work(self,function,*args):
+        try:return self.pool.submit(function,*args)
+        except BrokenProcessPool:
+            # The payload is still in memory. Replace the dead local worker once, with no SDK call.
+            self.pool.shutdown(wait=False)
+            self.pool=history_pool()
+            self.state.evidence('history_worker_replaced',{'run_id':self.run})
+            return self.pool.submit(function,*args)
+    def note_local_loss(self):
+        # One loss stays with its own request. A repeat means a local fault that would waste traffic.
+        self.local_losses+=1
+        if self.local_losses>=2:self.paused=True;self.pause_reason='history_local_failure_repeated'
     def repairs(self):
         candidates=self.gap_observer.candidates() if self.gap_observer else ()
         if self.cfg.get('history_accounting')!=DYNAMIC or self.cfg.get('night_native_repair')!='closed_all_day_v1':
@@ -343,6 +360,7 @@ class Service:
                     self.paused=not (self.current_repair or self.current_minute);self.pause_reason='gap_repair_review_required' if self.current_repair or self.current_minute else 'history_review_required'
                     return
                 s.staged(r,m['OfficialTradingDate'],m);publish(m,c['historical_storage_root']);s.commit_publication(r,after)
+                self.local_losses=0
                 if m.get('RequiresOperatorReview') and s.history_review():self.paused=True;self.pause_reason='history_review_required'
                 if not self.current_repair and not self.current_minute:
                     if m['ValidationStatus']=='PARTIAL':s.db.execute("UPDATE jobs SET next_retry=? WHERE product='TMF' AND day=?",(now.timestamp()+c['historical_retry_backoff'],m['OfficialTradingDate']))
@@ -367,11 +385,15 @@ class Service:
                     if proof and digest(failure)!=proof:
                         self.diagnose(ValueError('history_failure_receipt_changed'),'history_failure_receipt_read')
                         failure=proof=None
+                lost=dynamic and not uncertain and not failure_path.exists()
                 isolated=s.fail(r,'history_validation_or_publication_failed',now.timestamp(),c['historical_retry_backoff'],0,
-                                unknown=uncertain,review='validation_or_publication_boundary',
+                                unknown=uncertain,review=None if lost else 'validation_or_publication_boundary',
                                 failure_manifest=failure,verified_failure=proof)
                 # No general resume: manual pauses and independent safety holds survive completion.
-                if not isolated:
+                if lost:
+                    if not self.paused:self.pause_reason='history_local_failure_recorded'
+                    self.note_local_loss()
+                elif not isolated:
                     if uncertain or not scoped_job:self.paused=True
                     self.pause_reason='gap_repair_review_required' if scoped_job else 'history_review_required'
                 s.evidence('history_validation_failure',{'id':r,'type':type(error).__name__,
@@ -428,9 +450,9 @@ class Service:
                 if self.current_minute:
                     meta.update(MinuteBarPlan=self.current_minute,requested_contract=self.current_minute['contract'],
                                 requested_query_type='SingleDate',source='Shioaji_HistoricalKbars')
-                    work=self.pool.submit(stage_minutes,c['historical_storage_root'],r,payload,meta,self.calendar.value,c.get('dependency_path'))
+                    work=self.submit_work(stage_minutes,c['historical_storage_root'],r,payload,meta,self.calendar.value,c.get('dependency_path'))
                 else:
-                    work=self.pool.submit(stage,c['historical_storage_root'],r,payload,meta,data_calendar.value,268435456,c.get('dependency_path'))
+                    work=self.submit_work(stage,c['historical_storage_root'],r,payload,meta,data_calendar.value,268435456,c.get('dependency_path'))
                 self.processing=(r,work,after)
             except SnapshotFailure as error:
                 self.diagnose(error,'history_callback_snapshot')
@@ -441,14 +463,14 @@ class Service:
                     meta.update(GapRepairPlan=repair,requested_contract=repair['contract'],requested_query_type=repair['query_type'],
                                 contract_type='ACTUAL_MONTH_NIGHT' if repair['session']=='night' else 'ACTUAL_MONTH_RANGE')
                 if self.current_minute:meta.update(MinuteBarPlan=self.current_minute,requested_contract=self.current_minute['contract'],requested_query_type='SingleDate')
-                try:self.processing=(r,self.pool.submit(save_snapshot_failure,c['historical_storage_root'],r,error.evidence,meta,268435456,c.get('dependency_path')),{'usage_unknown':True})
+                try:self.processing=(r,self.submit_work(save_snapshot_failure,c['historical_storage_root'],r,error.evidence,meta,268435456,c.get('dependency_path')),{'usage_unknown':True})
                 except Exception as dispatch:
                     s.fail(r,'snapshot_evidence_worker_unavailable',now.timestamp(),c['historical_retry_backoff'],0,review='unpreserved_snapshot_boundary')
                     s.evidence('history_preservation_boundary',{'id':r,'RawCompleteSDKExport':False,'reason':type(dispatch).__name__,'snapshot_reasons':error.evidence.get('reasons')})
             except BaseException as error:
                 self.diagnose(error,'history_response_or_worker_dispatch')
                 received=payload is not None
-                if received and not (self.current_repair or self.current_minute):self.paused=True;self.pause_reason='history_review_required'
+                if received and not dynamic and not (self.current_repair or self.current_minute):self.paused=True;self.pause_reason='history_review_required'
                 entered=getattr(f,'SDK_entry_perf_ns',None) is not None
                 safe_message=redact(str(error),getattr(self.owner,'secrets',()))[:256]
                 diagnostic={'exception_type':type(error).__name__,'exception_message':safe_message}
@@ -467,7 +489,10 @@ class Service:
                     else:
                         reason='query_'+type(error).__name__
                     s.fail(r,reason,now.timestamp(),c['historical_retry_backoff'],0 if received else c['historical_max_retries'],
-                           unknown=dynamic and not received,review='unpreserved_response_boundary' if received else None)
+                           unknown=dynamic and not received,review='unpreserved_response_boundary' if received and not dynamic else None)
+                    if received and dynamic:
+                        self.pause_reason=reason
+                        self.note_local_loss()
                     s.evidence('history_query_failure',{'id':r,**diagnostic,'RawCompleteSDKExport':False,'SDK_response_received':received})
             self.pending=None
             if not self.processing:self.current_repair=None;self.current_minute=None
@@ -583,7 +608,7 @@ def run(cfg,authorization):
             from .session_recovery import apply_dead_owner_decisions
             recovery_decisions=apply_dead_owner_decisions(state,cfg,permit,singleton_held=True)
         state.lease(cfg['run_id'],allow_invalidation=is_long(cfg))
-        owner=None;pool=None;capture=None;normal=False;boot=uuid.uuid4().hex;archive_work=None;archive_maintenance=None;calendar_manager=None;stage_name='initialization';resource_peak={};supervision=None;supervision_final=None;stop_result=StopResult();gaps=None
+        owner=None;pool=None;service=None;capture=None;normal=False;boot=uuid.uuid4().hex;archive_work=None;archive_maintenance=None;calendar_manager=None;stage_name='initialization';resource_peak={};supervision=None;supervision_final=None;stop_result=StopResult();gaps=None
         context={'source_version':VERSION,'source_sha256':permit.get('source_sha256'),'run_id':cfg['run_id'],'boot_id':boot};dashboard=None
         context['dead_owner_decisions']=[v.get('DecisionId') for v in recovery_decisions]
         monitor={'last_revision':-1,'last_health':0,'stop_requested':False,'reason':None,'snapshot':None}
@@ -700,7 +725,7 @@ def run(cfg,authorization):
                         resource_gate=resources_ready)
             owner_record={'boot_id':boot,'run_id':cfg['run_id'],'pid':os.getpid(),'config_sha256':digest(cfg),'started_at':stamp(),'state':'STARTING_NOT_SESSION_PROOF','source_sha256':permit['source_sha256']}
             state.register_owner(owner_record);atomic(Path(cfg['metadata_root'])/'owner.json',owner_record)
-            pool=ProcessPoolExecutor(max_workers=1,mp_context=multiprocessing.get_context('spawn'))
+            pool=history_pool()
             service=Service(cfg,permit,state,owner,pool,calendar,cfg['run_id'])
             service.history_storage_ready=history_storage_ready
             # Only this operation constructs/login; no background or replacement attempt.
@@ -910,7 +935,7 @@ def run(cfg,authorization):
                     if row:
                         from .archive import closed_archive
                         state.db.execute("UPDATE archives SET status='PROCESSING' WHERE run_id=?",(row['run_id'],))
-                        archive_work=(dict(row),pool.submit(closed_archive,row['db_path'],row['closure'],cfg['live_storage_root'],cfg['archive_root']))
+                        archive_work=(dict(row),service.submit_work(closed_archive,row['db_path'],row['closure'],cfg['live_storage_root'],cfg['archive_root']))
                         state.evidence('live_archive_started',{'run_id':row['run_id'],'format':cfg.get('archive_format','events_jsonl_gz')})
                 if archive_maintenance:
                     try:archive_maintenance.poll(window=window,live_safe=history_healthy and not policy_transient and not service.pending and not service.processing and not maintenance_pending and not (gaps and gaps.work),
@@ -1006,6 +1031,7 @@ def run(cfg,authorization):
                 closure=capture.root/'collector_closure.json' if capture is not None else None
                 if closure and closure.is_file() and receipt.get('capture',{}).get('complete'):
                     observe('closed_capture_archive_registration',lambda:state.db.execute("INSERT OR IGNORE INTO archives VALUES(?,?,?,'PENDING',NULL)",(capture.ingress.run_id,str(capture.db_path),str(closure))))
+            if service:pool=service.pool # A replaced history worker is owned here too.
             if pool:pool.shutdown(wait=True,cancel_futures=False)
             if supervision:
                 supervision_final=supervision.close()

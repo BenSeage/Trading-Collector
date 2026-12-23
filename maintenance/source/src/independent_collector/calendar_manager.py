@@ -130,10 +130,12 @@ def bound_capture_calendar(calendar):
     from .capture.schema import Calendar as RawCalendar
     class BoundCalendar(RawCalendar):
         def resolve(self,exchange_time,month):
-            uncertain=getattr(calendar,'uncertain_after',None)
-            if uncertain and exchange_time and aware(exchange_time)>=uncertain:return None
             result=super().resolve(exchange_time,month)
             if result and month in result.get('excluded_contract_months',[]):return None
+            # A pending review blocks history, repair and scans on its own. Events are
+            # append only, so keep the last verified label and mark it for review.
+            uncertain=getattr(calendar,'uncertain_after',None)
+            if result and uncertain and aware(exchange_time)>=uncertain:result['review_pending']=True
             return result
     result=BoundCalendar(calendar.value);result.version=calendar.version+'@sha256:'+calendar.sha256
     return result

@@ -74,6 +74,23 @@ class State:
         # Older COMMITTED rows lack a commit clock. Use the time we verified
         # completion, before opening the Owner. Never backdate to DownloadedAt.
         self._observe_completed()
+        with self.transaction():self._observe_local_loss()
+
+    def _observe_local_loss(self,request_id=None):
+        """The SDK answered, then local work failed and published nothing. Its traffic is
+        already in the account counter, so the next valid usage sample may end the hold.
+        The work claim stays: this never makes a request eligible for another dispatch."""
+        rows=self.db.execute("""SELECT r.id,r.day,r.reason,d.response_at FROM requests r
+            JOIN history_dispatch d ON d.request_id=r.id
+            WHERE r.state='FAILED' AND d.dispatched_at IS NOT NULL AND d.sdk_entered_at IS NOT NULL
+              AND d.response_at IS NOT NULL AND (? IS NULL OR r.id=?)
+              AND NOT EXISTS(SELECT 1 FROM publication WHERE id=r.id)
+              AND NOT EXISTS(SELECT 1 FROM history_budget_observations WHERE request_id=r.id)""",(request_id,request_id)).fetchall()
+        for row in rows:
+            record=dict(row,data_preserved='UNVERIFIED',redownload=False)
+            self.db.execute('INSERT INTO history_budget_observations(request_id,completed_at,origin,failure_sha256) VALUES(?,?,?,?)',
+                            (row['id'],time.time(),'local_failure_without_receipt',digest(record)))
+            self.evidence('history_local_loss_settled',record)
 
     def _observe_completed(self,request_id=None):
         where=' AND r.id=?' if request_id is not None else ''
@@ -328,16 +345,19 @@ class State:
                   AND d.response_at=? AND NOT EXISTS(SELECT 1 FROM publication WHERE id=d.request_id)
                   AND NOT EXISTS(SELECT 1 FROM history_budget_observations WHERE request_id=d.request_id)""",
                 (time.time(),digest(failure_manifest),r,request.get('fetched_at')))
+        def settle():
+            completed_failure()
+            self._observe_local_loss(r)
         if self.db.execute("SELECT 1 FROM history_dispatch WHERE request_id=? AND method='kbars'",(r,)).fetchone():
             with self.transaction():
                 self.db.execute('UPDATE requests SET state=?,reason=? WHERE id=?',('UNKNOWN' if unknown else 'FAILED',reason,r))
-                completed_failure()
+                settle()
             return
         if self.db.execute('SELECT 1 FROM gap_repair_requests WHERE request_id=?',(r,)).fetchone():
             with self.transaction():
                 self.db.execute('UPDATE requests SET state=?,reason=? WHERE id=?',('UNKNOWN' if unknown else 'FAILED',reason,r))
                 self.evidence('gap_repair_unclosed',{'request_id':r,'reason':reason,'review':review,'failure_manifest':failure_manifest})
-                completed_failure()
+                settle()
             return
         with self.transaction():
             job=self.db.execute("SELECT attempts,status,acquired FROM jobs WHERE product='TMF' AND day=?",(day,)).fetchone()
@@ -355,7 +375,7 @@ class State:
                 self.db.execute('UPDATE requests SET state=?,reason=? WHERE id=?',('UNKNOWN' if unknown else 'FAILED',reason,r))
                 self.db.execute("UPDATE jobs SET status=?,reason=?,next_retry=? WHERE product='TMF' AND day=?",('UNKNOWN' if unknown else 'FAILED',reason,now+backoff*2**max(0,attempts-1) if attempts<=retries else 1e30,day))
             if failure_manifest:self.db.execute("UPDATE jobs SET manifest=? WHERE product='TMF' AND day=? AND acquired=0",(canonical(failure_manifest).decode(),day))
-            completed_failure()
+            settle()
             if (verified_failure and not unknown and prior=='INFLIGHT' and job['status']=='DOWNLOADING'
                     and not job['acquired'] and isolate_failed_ticks(self.db,r,failure_manifest,verified_failure)):
                 self.evidence('history_failed_response_scoped',dict(request_id=r,scope='request',day=day,

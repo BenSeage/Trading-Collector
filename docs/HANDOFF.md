@@ -2,6 +2,17 @@
 
 **2026-12-24 00:45，Asia/Taipei。現役 IMDC-001-r063 持續運行。r064 已封存並通過隔離驗證，切換工具已備妥並通過隔離測試。使用者決定延後切換，尚未核准、未部署。** 本次由 Claude Code 唯讀接手，再依使用者同意更新本頁與 TASKS、提交並推送 `main`。該核准已用於提交 `3c7578263b775a3cdb25d960c8233af1db4be0e027cd0ab474e004ae7253bdc9`。隨後唯讀完成 T10 查因並補寫本頁、TASKS，依使用者第二次同意提交為 `a951eee845fc997c7519fc4241f961a8671d4bfff73b8230915191760535156c` 並推送，該核准亦已用畢。同一次同意內的 [r064 切換工具](../maintenance/records/switch64_20261224_001/README.md) 已製作並測試。沒有修改業務程式、發出控制命令、建構 SDK、登入、補抓、重啟或變更排程。
 
+**2026-12-24 更新**。使用者核准 [D12、D13](DECISIONS.md)。`maintenance/source` 已由 r064 前進至 **r065**，離線建置並通過隔離驗證，未部署。範圍、測試與限制見 [r065 紀錄](../maintenance/records/fix65_20261224_001/README.md)，後續見 [T14](TASKS.md)。r064 槽與交付包未改動。下文第 2 至 4 節的 r064 內容為先前快照。
+
+| r065 識別 | SHA256 |
+|---|---|
+| Source | `26ddb2b29048928e29b3b160bfcc097ce88f1ff196f11821ee63ebc1e78e2c1e` |
+| Dashboard Build | `f2b7ce4b9b1469ba8e5549efe7ad19e7602177c5f5bb842069f358392422b4d4` |
+| Retention Policy | `8bd1c5470cccd956309570c0e5e44d8cacf7fa34594854f2eba086c1d5715adc` |
+| 槽收據 | `9e464052506301f4a72b3f5f63aa41b606b40d41997106dce69ee714d1baa31b` |
+
+`maintenance/slots/CURRENT.json` 現為 `r065 / offlineOnly=true`。現役仍為 r063。
+
 下一位先讀 [共用規範](../AGENTS.md)、[任務與驗收條件](TASKS.md)。查路徑及命令用 [架構](ARCHITECTURE.md)，理解限制用 [決策](DECISIONS.md)。用獨立根目錄 `C:\Users\bg012\trading-collector` 開啟專案。舊 `tmf-analyzer` 已隔離，勿重建。使用者上一次技術工作只要求隔離修正、驗證及單一候選。**未取得新的精確核准前，維持現役和原排程。**
 
 ## 1. 現場快照與有效範圍
@@ -72,7 +83,7 @@ git ls-remote --symref --exit-code trading-collector HEAD refs/heads/main
 下次在根目錄比較維護原始碼與最近封存輸入，可用下列唯讀命令。本次執行為 0 個差異。日後改用當時最後確認的版本代號。要比較 r063 基線則改讀 `maintenance/source-base.json`。
 
 ```powershell
-& C:\Python311\python.exe -I -B -X utf8 -c "import sys,json,pathlib as p; sys.path.insert(0,'maintenance'); from build import inventory; m=p.Path('maintenance'); a=json.loads((m/'toolchain/builds/r064/inputs.json').read_bytes()); b=inventory(m/'source'); d=sorted(k for k in a.keys()|b.keys() if a.get(k)!=b.get(k)); print('changed since r064:',len(d),*d,sep='\n')"
+& C:\Python311\python.exe -I -B -X utf8 -c "import sys,json,pathlib as p; sys.path.insert(0,'maintenance'); from build import inventory; m=p.Path('maintenance'); a=json.loads((m/'toolchain/builds/r065/inputs.json').read_bytes()); b=inventory(m/'source'); d=sorted(k for k in a.keys()|b.keys() if a.get(k)!=b.get(k)); print('changed since r065:',len(d),*d,sep='\n')"
 ```
 
 ## 3. 最近完成的維護工作

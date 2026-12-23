@@ -146,23 +146,32 @@ class CaptureStore:
             except Exception as resolution_error:
                 self.last_batch_outcome='UNKNOWN';raise CommitOutcomeUnknown(type(resolution_error).__name__) from error
             if presence=='PRESENT':
-                self._load_checkpoint();self.last_batch_outcome='COMMITTED_CONFIRMED_AFTER_ERROR';return len(envelopes)
+                # The checkpoint proves this exact batch committed, so its window is current.
+                self._load_checkpoint(staged.recent);self.last_batch_outcome='COMMITTED_CONFIRMED_AFTER_ERROR';return len(envelopes)
             self.last_batch_outcome='NOT_COMMITTED';raise BatchNotCommitted(type(error).__name__+': '+str(error)) from error
-        self._adopt(staged._state());self.last_batch_outcome='COMMITTED';return len(prepared)
+        self._adopt(staged._state(),staged.recent);self.last_batch_outcome='COMMITTED';return len(prepared)
 
     def _insert_prepared(self,prepared):
         self.db.executemany('INSERT INTO events(run_id,seq,trading_date,contract,kind,received_at,exchange_at,record_json,prev_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?,?)',prepared)
     def _commit(self):self.db.execute('COMMIT')
     def _state(self):
         return {'last_sequence':self.last_sequence,'tip':self.tip,'last_exchange':[[list(k),v] for k,v in self.last_exchange.items()],
-            'latest_book':self.latest_book,'recent':[[list(k),list(v)] for k,v in self.recent.items()],'clock_origin':self.clock_origin,
+            'latest_book':self.latest_book,'clock_origin':self.clock_origin,
             **({'clock_review':self.clock_review} if self.clock_review else {})}
-    def _adopt(self,state):
+    def _recent_from_events(self):
+        # The duplicate window is derived from committed rows. Rewriting it with every
+        # commit made the checkpoint far larger than the events it covered.
+        recent={}
+        for code,kind in self.db.execute('SELECT DISTINCT contract,kind FROM events').fetchall():
+            rows=self.db.execute("SELECT json_extract(record_json,'$.RawPayloadSha256') FROM events WHERE run_id=? AND contract IS ? AND kind=? ORDER BY id DESC LIMIT 512",(self.run_id,code,kind)).fetchall()
+            recent[(code,kind)]=deque((r[0] for r in reversed(rows)),maxlen=512)
+        return recent
+    def _adopt(self,state,recent):
         self.last_sequence=state['last_sequence'];self.tip=state['tip'];self.last_exchange={tuple(k):v for k,v in state['last_exchange']}
-        self.latest_book=state['latest_book'];self.recent={tuple(k):deque(v,maxlen=512) for k,v in state['recent']}
+        self.latest_book=state['latest_book'];self.recent=recent
         self.clock_review=state.get('clock_review')
         self.clock_origin=tuple(state['clock_origin']) if state['clock_origin'] else None
-    def _load_checkpoint(self):
+    def _load_checkpoint(self,recent=None):
         row=self.db.execute('SELECT state_json FROM capture_state WHERE run_id=?',(self.run_id,)).fetchone()
         sql_last=self.db.execute('SELECT max(seq) FROM events WHERE run_id=?',(self.run_id,)).fetchone()[0] or 0
         if row:
@@ -170,7 +179,7 @@ class CaptureStore:
             if state['last_sequence']!=sql_last:raise ValueError('SQL and checkpoint sequence mismatch')
             tip=self.db.execute('SELECT event_hash FROM events ORDER BY id DESC LIMIT 1').fetchone()
             if tip and state['tip']!=tip[0]:raise ValueError('interleaved run recovery blocked')
-            self._adopt(state)
+            self._adopt(state,self._recent_from_events() if recent is None else recent)
         elif sql_last:raise ValueError('pre-v2 or missing state cannot be silently resumed')
     def batch_presence(self,envelopes):
         found=[]

@@ -63,6 +63,7 @@ def normalize(envelope,contracts,calendar):
     if envelope.kind in ['Tick','BidAsk'] and not contract.get('ContractMonth'):flags.append('actual_contract_month_unavailable')
     session=calendar.resolve(exchange,contract.get('ContractMonth')) if calendar else None
     if envelope.kind!='Connection' and session is None:flags.append('official_calendar_unavailable_for_event')
+    if session and session.get('review_pending'):flags.append('calendar_review_pending')
     def vector(key):
         value=raw.get(key)
         if value is None:return None

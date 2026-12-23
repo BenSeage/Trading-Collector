@@ -78,6 +78,10 @@
 !/maintenance/records/night64/poll.py
 !/maintenance/records/night64/verify_browser.py
 !/maintenance/records/night64/isolated-dom.mjs
+!/maintenance/records/fix65_20261224_001/
+/maintenance/records/fix65_20261224_001/*
+!/maintenance/records/fix65_20261224_001/README.md
+!/maintenance/records/fix65_20261224_001/run_tests.py
 !/maintenance/records/switch64_20261224_001/
 /maintenance/records/switch64_20261224_001/*
 !/maintenance/records/switch64_20261224_001/README.md

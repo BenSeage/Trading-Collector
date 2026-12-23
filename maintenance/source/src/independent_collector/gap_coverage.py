@@ -416,6 +416,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                         pending=None
                 if pending:breaks.append({'from':pending,'to':anchor['closed'] or now.isoformat(),'reason':'SDK_disconnect','run':anchor['run']})
                 if len(connection_events)>256:reviews.append({'source':anchor['run'],'reason':'connection_record_limit'})
+                names=[]
                 for index,session in enumerate(sessions):
                     if session['finish']<aware(anchor['opened']) or anchor['closed'] and session['begin']>aware(anchor['closed']):continue
                     for code,info in stamped:
@@ -424,13 +425,16 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                         for kind in ('Tick','BidAsk'):
                             target=cue(session,product,code,month,kind)
                             if not target:continue
-                            name=(index,product,code,month,kind);rows.setdefault(name,target)
-                            try:
-                                if check_writer:check_writer()
-                                subset=capture_partition(db,target,anchor,deadline,kind=='Tick',budget,check_writer=check_writer)
-                                if subset:sources[name].append(subset)
-                            except (sqlite3.Error,OSError,ValueError,KeyError,TimeoutError) as error:
-                                reviews.append({'source':anchor['run'],'scope':list(name),'reason':str(error)[:120]})
+                            name=(index,product,code,month,kind);rows.setdefault(name,target);names.append((name,target))
+                # Quote edges are a few indexed rows. Of the full Tick reads, only TMF can be repaired.
+                names.sort(key=lambda item:(item[0][4]=='Tick',item[0][1]!='TMF',item[0][0]))
+                for name,target in names:
+                    try:
+                        if check_writer:check_writer()
+                        subset=capture_partition(db,target,anchor,deadline,name[4]=='Tick',budget,check_writer=check_writer)
+                        if subset:sources[name].append(subset)
+                    except (sqlite3.Error,OSError,ValueError,KeyError,TimeoutError) as error:
+                        reviews.append({'source':anchor['run'],'scope':list(name),'reason':str(error)[:120]})
                 again=read_query(db,'SELECT run_id,seq,event_hash FROM events WHERE id=?',(anchor['rowid'],))
                 if again!=[(anchor['run'],anchor['sequence'],anchor['tip'])]:
                     for name in sources:sources[name]=[s for s in sources[name] if s['anchor']['run']!=anchor['run']]
