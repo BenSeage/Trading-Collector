@@ -167,7 +167,7 @@ def scan_order(tmp):
     feed.commit()
     feed.store.db.execute("UPDATE runs SET started_at='2026-12-23T00:30:00+00:00'")
     limit=gap_coverage.MAX_SCAN_TICKS;gap_coverage.MAX_SCAN_TICKS=700
-    cfg={'live_storage_root':str(tmp/'live'),'archive_root':str(tmp/'archive'),'historical_storage_root':str(tmp/'history')}
+    cfg={'live_channels':['Tick','BidAsk'],'live_storage_root':str(tmp/'live'),'archive_root':str(tmp/'archive'),'historical_storage_root':str(tmp/'history')}
     shot=gap_coverage.observe(cfg,cal,aware('2026-12-23T15:30:00+08:00'),root/'capture.sqlite3',[],CONTRACTS,[],[])
     gap_coverage.MAX_SCAN_TICKS=limit;feed.store.close(clean=False)
     seen={(r['scope']['product'],r['scope']['day'],r['scope']['session'],r['scope']['channel']):r['quality'] for r in shot['rows']}

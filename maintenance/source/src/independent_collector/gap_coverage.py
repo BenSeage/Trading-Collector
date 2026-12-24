@@ -435,7 +435,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                     for code,info in stamped:
                         product=info.get('Product');month=info.get('ContractMonth')
                         if product not in ('TMF','TX','MTX') or not month or code.endswith(('R1','R2')):continue
-                        for kind in ('Tick','BidAsk'):
+                        for kind in cfg['live_channels']:
                             target=cue(session,product,code,month,kind)
                             if not target:continue
                             name=(index,product,code,month,kind);rows.setdefault(name,target);names.append((name,target))
@@ -461,7 +461,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
             if info.get('Product') not in ('TMF','TX','MTX') or not info.get('ContractMonth') or code.endswith(('R1','R2')):continue
             # Use actual recorded month when available. A current catalog cannot
             # identify a prior session with no evidence of that contract.
-            for kind in ('Tick','BidAsk'):
+            for kind in cfg['live_channels']:
                 if any(k[0]==index and k[1]==info['Product'] and k[4]==kind for k in rows):continue
                 if index>0:continue
                 target=cue(session,info['Product'],code,info['ContractMonth'],kind)

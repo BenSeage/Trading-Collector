@@ -727,7 +727,7 @@ def run(cfg,authorization):
                 return ready and not monitor['stop_requested']
             # Recheck the same sealed authority immediately before construction on the owner.
             owner=Owner(capture,lambda:(authority(cfg,authorization),real_factory(permit))[1],lambda:credentials(cfg,permit),None,cfg['live_contracts'],context=context,
-                        resource_gate=resources_ready)
+                        resource_gate=resources_ready,kinds=cfg['live_channels'])
             owner_record={'boot_id':boot,'run_id':cfg['run_id'],'pid':os.getpid(),'config_sha256':digest(cfg),'started_at':stamp(),'state':'STARTING_NOT_SESSION_PROOF','source_sha256':permit['source_sha256']}
             state.register_owner(owner_record);atomic(Path(cfg['metadata_root'])/'owner.json',owner_record)
             pool=history_pool()

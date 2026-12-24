@@ -112,7 +112,7 @@ class Owner:
     @usage_failed.setter
     def usage_failed(self,failed):self.reading=self.reading._replace(failed=failed)
 
-    def __init__(self,capture,factory,credentials,expected_connections,aliases=None,context=None,resource_gate=None):
+    def __init__(self,capture,factory,credentials,expected_connections,aliases=None,context=None,resource_gate=None,kinds=('Tick',)):
         self.capture=capture;self.factory=factory;self.credentials=credentials;self.expected=expected_connections
         self.control=Queue(16);self.history=Queue(1);self.api=None;self.gate=Gate();self.subscriptions={};self.channels={};self.connection='OFFLINE';self.query_pending=False;self.pending_future=None
         self.reading=UsageReading(None,0,None,False);self.error=None;self.closed=False;self.open_used=False;self.reconnect_needed=False
@@ -123,7 +123,7 @@ class Owner:
         self.capture_boundary_revision=0
         self.context=context or {};self.stage='created';self.secrets=();self.failures=[];self.failure_lock=threading.Lock();self.resource_gate=resource_gate
         self.progress={'SDK_constructed':False,'login_attempted':False,'login_completed':False,'usage_obtained':False,'usage_validated':False,'capture_started':False,'capture_contracts_bound':False,'subscription_calls':0,'subscription_call_returns':0,'subscriptions_confirmed':None,'subscription_confirmation':'NOT_VERIFIED','history_requests_sent':0,'history_callbacks':0}
-        self.aliases=aliases or {'TMF':'TMFR1','TX':'TXFR1','MTX':'MXFR1'};self.last_catalog=0
+        self.kinds=tuple(kinds);self.aliases=aliases or {'TMF':'TMFR1','TX':'TXFR1','MTX':'MXFR1'};self.last_catalog=0
         self.thread=threading.Thread(target=self.run,name='independent-collector-sdk-owner',daemon=True);self.thread.start()
     def diagnostic_context(self):
         return {**self.context,**self.progress,'SDK_owner_stage':self.stage,'usage_observation':self.last_usage_observation}
@@ -268,7 +268,7 @@ class Owner:
         # Original Capture startup/deployment authorization remains in force.
         self.stage='capture_contract_binding';primary=self.api.contracts.get('TMFR1');attach_capture(self.capture,self.api,primary);self.progress['capture_contracts_bound']=True
         self.api.set_on_tick_fop_v1_callback(self.gate.wrap(lambda p:self.receive('Tick',p),'Tick'))
-        self.api.set_on_bidask_fop_v1_callback(self.gate.wrap(lambda p:self.receive('BidAsk',p),'BidAsk'))
+        if 'BidAsk' in self.kinds:self.api.set_on_bidask_fop_v1_callback(self.gate.wrap(lambda p:self.receive('BidAsk',p),'BidAsk'))
         return self.subscribe_all()
     def subscribe_all(self):
         self.require_resources()
@@ -283,7 +283,7 @@ class Owner:
             actual=self.api.contracts.get(code)
             if actual is None:raise RuntimeError('actual_contract_missing')
             catalog[code]=info
-            for kind in ('Tick','BidAsk'):wanted[(code,kind)]=actual
+            for kind in self.kinds:wanted[(code,kind)]=actual
         # Metadata exists before any corresponding quote can enter the writer.
         self.capture.contracts.update(catalog)
         self.gate.codes=frozenset(catalog)
@@ -447,7 +447,7 @@ class Owner:
         self.capture=replacement;self.gate=Gate();self.capture.start(self.api,self.api.contracts.get('TMFR1'));self.channels={}
         self.api.set_event_callback(self.gate.wrap(self.connection_event,'Connection'))
         self.api.set_on_tick_fop_v1_callback(self.gate.wrap(lambda p:self.receive('Tick',p),'Tick'))
-        self.api.set_on_bidask_fop_v1_callback(self.gate.wrap(lambda p:self.receive('BidAsk',p),'BidAsk'))
+        if 'BidAsk' in self.kinds:self.api.set_on_bidask_fop_v1_callback(self.gate.wrap(lambda p:self.receive('BidAsk',p),'BidAsk'))
         self.subscribe_all()
         for code,kind in self.subscriptions:self.capture.capture('Subscription',None,{'actual_code':code,'kind':kind,'status':'retained_same_SDK_session_receipt_not_yet_validated'})
         self.capture.capture('Connection',None,{'resp_code':'rotation','event_code':0,'previous_run':old.ingress.run_id,'scope_gap':True})

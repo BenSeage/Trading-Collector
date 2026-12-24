@@ -191,7 +191,7 @@ export function Now({ s, now, live, usageIssue }: { s: Data; now: number; live: 
                 </>}
                 <a className="more" href="#history">看每一天</a></section>
             <section className="card"><h2>三項商品</h2>
-                <div className="products">{PRODUCTS.map(([product, name]) => <div key={product}><span><b>{product}</b>{name}</span>{['Tick', 'BidAsk'].map(kind => {
+                <div className="products">{PRODUCTS.map(([product, name]) => <div key={product}><span><b>{product}</b>{name}</span>{[...new Set<string>((s.live ?? []).map((r: Data) => r.kind))].map(kind => {
                     const row = (s.live ?? []).find((r: Data) => r.product === product && r.kind === kind), seen = lastSeen(row);
                     const state = !session || !live ? 'idle' : seen != null && now - seen <= 60000 ? 'ok' : 'warn';
                     return <span key={kind} className={'channel ' + state}><i/><em>{kind === 'Tick' ? '成交' : '五檔'}</em><b>{count(row?.events_this_run)}</b><small>{seen == null ? '尚未收到' : ago(Math.max(0, now - seen))}</small></span>;

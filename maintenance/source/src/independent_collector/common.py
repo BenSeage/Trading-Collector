@@ -100,7 +100,7 @@ def validate_config(c):
     if type(c.get('historical_legacy_upgrade_enabled',False)) is not bool:raise ValueError('legacy_upgrade_boolean_required')
     if c['timezone']!='Asia/Taipei' or c['historical_priority_mode']!='strict' or c['historical_primary_product']!='TMF' or c['historical_contract_type']!='R1':raise ValueError('strict_TMF_configuration_required')
     if c['historical_products_enabled']!=['TMF'] or c['historical_tx_enabled'] or c['historical_mtx_enabled'] or c['allow_other_products_before_tmf_completion']:raise ValueError('other_products_require_separate_implementation_and_authorization')
-    if sorted(c['live_products'])!=['MTX','TMF','TX'] or sorted(c['live_channels'])!=['BidAsk','Tick'] or c['historical_max_inflight']!=1:raise ValueError('six_channels_and_single_history_required')
+    if sorted(c['live_products'])!=['MTX','TMF','TX'] or sorted(c['live_channels']) not in (['Tick'],['BidAsk','Tick']) or c['historical_max_inflight']!=1:raise ValueError('live_channels_and_single_history_required')
     if set(c['live_contracts'])!={'TMF','TX','MTX'}:raise ValueError('three_live_contracts_required')
     import re
     for product,prefix in [('TMF','TMF'),('TX','TXF'),('MTX','MXF')]:

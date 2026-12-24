@@ -167,7 +167,7 @@ class Dashboard:
         self.series.append({'at':health.get('observed_at'),'mono':t,'received':received,'rate':rate,'queue':stats.get('QueueDepth'),'difference':accepted-persisted if type(accepted) is int and type(persisted) is int else None,'total_bytes':(resource.get('latest') or {}).get('total_bytes')})
         contracts=health.get('actual_contracts') or {};live=[];requested=health.get('requested_subscriptions') or []
         for product in ('TMF','TX','MTX'):
-            for kind in ('Tick','BidAsk'):
+            for kind in self.cfg['live_channels']:
                 contract=next(((code,info) for code,info in contracts.items() if info.get('Product')==product and [code,kind] in requested),None)
                 code=contract[0] if contract else None;info=channels.get(str(code)+'/'+kind,{})
                 old=self.previous_channels.get(str(code)+'/'+kind,{});elapsed=t-self.previous_channels_at if self.previous_channels_at is not None else None
