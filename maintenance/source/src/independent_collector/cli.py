@@ -23,6 +23,7 @@ def coverage(jobs,proposed=None,review_index=None,cfg=None,calendar=None,acquisi
         reviews={r['RequestId']:r for r in acquisition.get('hcb_reviews',[])}
         items={i['request_id']:i for i in acquisition.get('history_item_reviews',[])}
         grouped={}
+    from .closed_nights import official_day
     rows=[];total=0;size=0;complete=[]
     for j in jobs:
         m=json.loads(j['manifest']) if j.get('manifest') else {};n=m.get('RowCount',m.get('rows',0));total+=n
@@ -41,6 +42,8 @@ def coverage(jobs,proposed=None,review_index=None,cfg=None,calendar=None,acquisi
                      'FileSize':sum(f.get('bytes',0) for f in m.get('files',{}).values()) if m.get('files') else m.get('bytes'), 'FileSHA256':m.get('files',{}),
                      'DownloadedAt':m.get('DownloadedAt',m.get('fetched_at')),'ValidationStatus':j['status'],'CompletenessStatus':m.get('CompletenessStatus','UNKNOWN'),
                      'ContractVerified':m.get('ContractVerified',False),'FailureReason':j.get('reason'),'RetryCount':max(0,j['attempts']-1),'NextRetryAt':j['next_retry'] or None})
+        if official_day(j['day'])!=j['day']:
+            rows[-1].update(SupplierQueryDate=j['day'],OfficialTradingDate=official_day(j['day']))
         item=(review_index or {}).get(m.get('request_id'))
         if item:
             if digest(m)!=item['manifest_sha256']:

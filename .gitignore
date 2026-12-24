@@ -82,6 +82,10 @@
 /maintenance/records/fix65_20261224_001/*
 !/maintenance/records/fix65_20261224_001/README.md
 !/maintenance/records/fix65_20261224_001/run_tests.py
+!/maintenance/records/night66_20261224_001/
+/maintenance/records/night66_20261224_001/*
+!/maintenance/records/night66_20261224_001/README.md
+!/maintenance/records/night66_20261224_001/run_tests.py
 !/maintenance/records/switch64_20261224_001/
 /maintenance/records/switch64_20261224_001/*
 !/maintenance/records/switch64_20261224_001/README.md

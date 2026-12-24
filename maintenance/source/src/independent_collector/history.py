@@ -187,6 +187,7 @@ def stage(root,request_id,payload,meta,calendar_value,max_bytes=268435456,depend
         # Only the history worker reads the compressed export. No reordering or publication.
         if (meta.get('GapRepairPlan') or meta.get('MinuteBarPlan') or
             meta.get('timestamp_semantics')!='Taipei_naive_epoch_ns' or
+            not meta.get('ClosedNightScope') and
             not any(s['trading_date']==meta['requested_date'] and s['kind']=='day' for s in calendar.sessions)):
             _failed(folder,payload,meta,error,raw_state)
             raise

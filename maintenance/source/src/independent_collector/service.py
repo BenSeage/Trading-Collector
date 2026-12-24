@@ -8,6 +8,7 @@ from . import VERSION
 from .relocation import capture_path
 from .common import load,atomic,canonical,digest,file_sha,stamp,aware,calendar_from_config,validate_config,integer
 from .historical_calendar import for_request
+from .closed_nights import NIGHTS as CLOSED_NIGHTS, planned as closed_night
 from .state import State
 from .schedule import plan,quota,eligibility
 from .history_budget import DYNAMIC, market_scope, usage_gate
@@ -447,6 +448,8 @@ class Service:
                     repair=self.current_repair
                     meta.update(requested_contract=repair['contract'],requested_query_type=repair['query_type'],
                                 GapRepairPlan=repair,contract_type='ACTUAL_MONTH_NIGHT' if repair['session']=='night' else 'ACTUAL_MONTH_RANGE')
+                elif not self.current_minute and day in CLOSED_NIGHTS:
+                    meta['ClosedNightScope']=closed_night(day)
                 if self.current_minute:
                     meta.update(MinuteBarPlan=self.current_minute,requested_contract=self.current_minute['contract'],
                                 requested_query_type='SingleDate',source='Shioaji_HistoricalKbars')

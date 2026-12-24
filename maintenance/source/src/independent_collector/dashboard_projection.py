@@ -460,7 +460,9 @@ def historical(cfg,calendar,data,now):
     for m in data['legacy']:
         d=m.get('OfficialTradingDate')
         if d:by_day.setdefault(d,{'date':d,'sources':[]})['sources'].append({'generation':'legacy_v1','manifest':m,'status':'OBSERVED' if m.get('TradeObserved') else 'EMPTY'})
-    for j in data['jobs']:
+    from .closed_nights import NIGHTS,official_day
+    # A holiday query adds a night to its trading date, after that date's own publication.
+    for j in sorted(data['jobs'],key=lambda j:j['day'] in NIGHTS):
         m=json.loads(j['manifest']) if j.get('manifest') else {}
         if m.get('request_id'):
             quality=m.get('QuoteQuality') or {};quality=quality.get('Metrics',quality)
@@ -500,6 +502,7 @@ def historical(cfg,calendar,data,now):
                     day=mapped
                     known.add(day)
                     quarantine.discard(day)
+        day=official_day(day)
         by_day.setdefault(day,{'date':day,'sources':[]})['sources'].append(source)
     known.difference_update(corrected_holidays)
     quarantine.difference_update(corrected_holidays)

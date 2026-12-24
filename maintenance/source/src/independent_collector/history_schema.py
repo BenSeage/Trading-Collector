@@ -116,11 +116,16 @@ def validate_ticks(payload,meta,calendar):
         if s:
             labels.append(s['trading_date']);kinds.append(s['kind']);key=s['trading_date']+'/'+s['kind'];sessions[key]=sessions.get(key,0)+1
         else:labels.append(None);kinds.append(None);unassigned+=1
-    expected={r['kind'] for r in calendar.sessions if r['trading_date']==meta['requested_date']}
-    if 'day' not in expected:raise ValueError('official_day_unverified')
+    official=meta['requested_date'];closed=meta.get('ClosedNightScope')
+    expected={r['kind'] for r in calendar.sessions if r['trading_date']==official}
+    if closed:
+        from .closed_nights import scope
+        if closed!=scope(calendar,official):raise ValueError('closed_night_scope_mismatch')
+        official=closed['day'];expected={'night'}
+    elif 'day' not in expected:raise ValueError('official_day_unverified')
     if meta.get('GapRepairPlan'):
         expected={meta['GapRepairPlan']['session']}
-    observed={k.split('/')[1] for k in sessions if k.startswith(meta['requested_date']+'/')};missing=[k for k in FIELDS if k not in columns]
+    observed={k.split('/')[1] for k in sessions if k.startswith(official+'/')};missing=[k for k in FIELDS if k not in columns]
     null_fields=[k for k in FIELDS if k in columns and any(v is None for v in columns[k])]
     night=expected=={'night'} and meta.get('requested_query_type')=='AllDay'
     q=quote_quality(payload,n,sessions=kinds if night else None);quote_present=all(k in columns for k in QUOTES)
@@ -130,7 +135,7 @@ def validate_ticks(payload,meta,calendar):
     extra=observed-expected
     if night:
         extra.discard('day')
-    session_partial=bool(unassigned or any(d!=meta['requested_date'] for d in labels) or expected-observed or extra);review=[]
+    session_partial=bool(unassigned or any(d!=official for d in labels) or expected-observed or extra);review=[]
     if missing:review.append('missing_standard_fields')
     if null_fields:review.append('null_standard_values')
     if session_partial:review.append('session_coverage_partial')
@@ -154,6 +159,10 @@ def validate_ticks(payload,meta,calendar):
           'LegalDuplicateRowsRetained':True,'EqualAdjacentTimestamps':sum(a==b for a,b in zip(columns['ts'],columns['ts'][1:])),
           'SourceType':'HistoricalBackfill','ContractType':'R1','Product':'TMF','OfficialTradingDate':meta['requested_date'],
           'CivilDates':sorted(set(civil)),'LiveArrivalRateEligible':False,'ReceivedAt':None,'CallbackTimestamp':None}
+    if closed:
+        # OfficialTradingDate stays the ledger key of this request, as for every other response.
+        info.update(TradingDateSemantics='CIVIL_QUERY_DATE_NOT_A_TRADING_DATE',MappedOfficialTradingDate=official,
+                    CoverageScope='closed_night_only')
     columns.update(source_row=list(range(n)),official_trading_date=labels,civil_date=civil,official_session=kinds)
     info['ParquetFields']=list(columns)
     return info,columns

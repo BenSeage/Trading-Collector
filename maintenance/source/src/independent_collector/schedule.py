@@ -67,6 +67,17 @@ def plan(calendar,jobs,cfg,now,repairs=()):
         elif d<edge:priority,name=4,'older_backfill'
         else:priority,name=2,'missing_trade_observation'
         ordered.append({'product':'TMF','requested_contract':'TMFR1','day':d,'priority':priority+4,'priority_name':name,'target_generation':'hist_v2'})
+    from .closed_nights import NIGHTS, scope
+    for d in NIGHTS:
+        j=current.get(d)
+        # One query per civil date. Any earlier answer or failure needs a person, not a repeat.
+        if d<begin or int(d[:4]) in unqualified or cfg['backfill_end_date']!='latest_completed_trading_day' and d>cfg['backfill_end_date']:continue
+        if j and (j['acquired'] or j['attempts'] or j['status']!='PENDING' or j['manifest'] or j['next_retry']>now.timestamp()):continue
+        try:night=scope(calendar,d)
+        except ValueError:continue  # never query a date this calendar does not confirm
+        if now>aware(night['end']):
+            ordered.append({'product':'TMF','requested_contract':'TMFR1','day':d,'priority':7,
+                            'priority_name':'closed_night_civil_date','target_generation':'hist_v2'})
     if cfg.get('history_accounting')==DYNAMIC:
         active=calendar.public_session(now)
         recent=set(dates[-3:])
@@ -76,7 +87,7 @@ def plan(calendar,jobs,cfg,now,repairs=()):
                 current=active and (repair['day'],repair['session'])==(active['trading_date'],active['kind'])
                 job['priority']=0 if current else 1 if job['day'] in recent or repair['session']=='night' else 2
             else:
-                job['priority']=2 if job['day'] in recent else 3 if job['priority_name']=='confirmed_partial_or_time_gap' else 4
+                job['priority']=2 if job['day'] in recent else 3 if job['priority_name'] in ('confirmed_partial_or_time_gap','closed_night_civil_date') else 4
     ordered.sort(key=lambda j:(j['priority'],-int(j['day'].replace('-','')),j.get('repair',{}).get('left',0)))
     return {'reason':'ok','jobs':ordered,'known_calendar_target_count':len(dates),'blocked_calendar_years':sorted(unqualified),
         'target_count':len(dates) if begin>=min(calendar.dates) and calendar.value.get('historical_denominator_qualified',True) and not any(int(begin[:4])<=y<=int(dates[-1][:4]) for y in unqualified) else None,
