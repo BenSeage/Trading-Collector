@@ -23,8 +23,8 @@ try {
     $service.Connect()
     $folder = $service.GetFolder('\')
     Test-Tasks $folder $binding $Direction $identity.Name $credential.Password $run
-    Write-Output '密碼與四項工作已核對。請保持這個視窗開啟，等待程式切換完成。'
-    Wait-Release $binding $Direction $run 30
+    Write-Output '密碼與四項工作已核對。請保持這個視窗開啟，電腦不要登出、睡眠或重新開機。最多等待 5 小時。'
+    Wait-Release $binding $Direction $run 300
     Set-Tasks $folder $binding $Direction $identity.Name $credential.Password $run
     Write-Output '四項工作已更新並讀回，可以關閉這個視窗。'
 } catch {

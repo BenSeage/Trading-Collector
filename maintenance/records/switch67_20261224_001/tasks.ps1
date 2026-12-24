@@ -60,7 +60,7 @@ function Register-Edit($Folder, $Edit, [string]$Account, [Security.SecureString]
 function Test-Tasks($Folder, $Binding, [string]$Direction, [string]$Account, $Password, [string]$Run) {
     # TASK_VALIDATE_ONLY = 1. Nothing is registered.
     foreach ($edit in Get-TaskEdits $Folder $Binding $Direction) { Register-Edit $Folder $edit $Account $Password 1 }
-    Write-Json (Join-Path $Run 'WINDOWS_READY.json') @{at=[DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffzzz');direction=$Direction;tasks=@($Binding.tasks).Count}
+    Write-Json (Join-Path $Run 'WINDOWS_READY.json') @{at=[DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffzzz');direction=$Direction;pid=$PID;tasks=@($Binding.tasks).Count}
 }
 
 function Set-Tasks($Folder, $Binding, [string]$Direction, [string]$Account, $Password, [string]$Run) {

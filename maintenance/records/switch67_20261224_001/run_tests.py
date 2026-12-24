@@ -530,6 +530,11 @@ def blocked_before_stop():
     c.refused('stop', 'retention_scope_changed')
     for path, raw in kept.items():
         path.write_bytes(raw)
+    job.kill()
+    job.wait()
+    c.approve()  # The binding was just restored.
+    c.refused('stop', 'windows_password_and_tasks_not_ready')  # The password window was closed while waiting.
+    job = c.ready()
     c.approve((-2, -1))
     c.refused('stop', 'outside_approved_window')
     c.approve()

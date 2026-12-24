@@ -248,7 +248,8 @@ class Switch:
             if not (self.run / 'STOP_CLAIMED.json').exists():
                 need((self.run / 'PREPARED.json').exists(), 'prepare_first')
                 ready = self.run / 'WINDOWS_READY.json'
-                need(ready.is_file() and now() - datetime.fromisoformat(load(ready)['at']) < timedelta(minutes=30),
+                need(ready.is_file() and now() - datetime.fromisoformat(load(ready)['at']) < timedelta(hours=5)
+                     and self.ops.process_info(load(ready)['pid']) is not None,
                      'windows_password_and_tasks_not_ready')
                 out = self.static_problems() + self.live_problems(approval)
                 need(not out, ','.join(out))
