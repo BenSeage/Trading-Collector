@@ -1,7 +1,7 @@
 """One bounded SDK-free updater. Immutable candidates, atomic pointer, safe Service adoption."""
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime,timezone,timedelta
+from datetime import date,datetime,timezone,timedelta
 from urllib.parse import quote
 import urllib.request,urllib.error,re,time,os,json
 from http.client import IncompleteRead
@@ -11,12 +11,16 @@ from .calendar_review import notice_is_pdf
 
 RETRY_DELAYS=(30,120,600,1800,3600)
 CHECK_INTERVAL=86400
+# When TAIFEX refuses programs, the TWSE open data schedule can confirm that the last verified calendar still
+# holds. It never supplies a calendar, and the last full TAIFEX check must be recent.
+SECOND_SOURCE='https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule'
+SECOND_SOURCE_MAX_AGE=timedelta(days=30)
 
 URLS={'calendar.html':ORIGIN+'/cht/4/calendar','tx_rules.html':ORIGIN+'/cht/2/tX','tmf_rules.html':ORIGIN+'/cht/2/tMF',
       'night_rules.html':ORIGIN+'/cht/4/aHIntroduction','announcements.xml':ORIGIN+'/cht/11/RSS1'}
 
 def fetch(url,timeout=10,*,limit=2097152):
-    if not url.startswith(ORIGIN+'/'):raise ValueError('unapproved_calendar_origin')
+    if not url.startswith(ORIGIN+'/') and url!=SECOND_SOURCE:raise ValueError('unapproved_calendar_origin')
     # Encode the HTTP request target only. Keep the original RSS link and NoticeId for review.
     uri=quote(url,safe=":/?#[]@!$&'()*+,;=%")
     request=urllib.request.Request(uri,headers={'User-Agent':'IMDC-CalendarManager/1.0'})
@@ -25,7 +29,7 @@ def fetch(url,timeout=10,*,limit=2097152):
         exc.calendar_stage='connect_or_headers'
         raise
     with response:
-        if not response.url.startswith(ORIGIN+'/'):raise ValueError('calendar_redirect_origin')
+        if response.url!=SECOND_SOURCE if url==SECOND_SOURCE else not response.url.startswith(ORIGIN+'/'):raise ValueError('calendar_redirect_origin')
         body=bytearray();deadline=time.monotonic()+15
         while True:
             try:
@@ -38,6 +42,22 @@ def fetch(url,timeout=10,*,limit=2097152):
             body.extend(chunk)
             if len(body)>limit:raise ValueError('calendar_source_capacity')
         return bytes(body)
+
+def second_source(calendar,now,*,get=fetch):
+    """Compare weekday closures for every year TWSE publishes. Any difference is an error, never a new calendar."""
+    raw=get(SECOND_SOURCE);years={}
+    for row in json.loads(raw):
+        text=row['Date']
+        if not re.fullmatch(r'\d{7}',text):raise ValueError('second_source_format_changed')
+        day=date(int(text[:3])+1911,int(text[3:5]),int(text[5:]));closed=years.setdefault(day.year,set())
+        # The first and last trading days around a holiday are listed too, and they are open.
+        if '\u958b\u59cb\u4ea4\u6613' not in row['Name'] and '\u6700\u5f8c\u4ea4\u6613' not in row['Name'] and day.weekday()<5:closed.add(day.isoformat())
+    year=now.astimezone(TPE).year
+    if not years or not set(years)<={year,year+1}:raise ValueError('second_source_year_unexpected')
+    known=calendar.value['official_holidays']
+    for y,closed in years.items():
+        if closed!={d for d in known if d.startswith(str(y)) and date.fromisoformat(d).weekday()<5}:raise ValueError('second_source_calendar_mismatch')
+    return {'url':SECOND_SOURCE,'sha256':__import__('hashlib').sha256(raw).hexdigest(),'years':sorted(years),'calendar_sha256':calendar.sha256,'at':stamp()}
 
 def build_candidate(root,dependency_path,*,get=fetch,now=None):
     now=(now or datetime.now(timezone.utc)).astimezone(TPE);root=Path(root);rawroot=root/'sources';rawroot.mkdir(parents=True,exist_ok=True)
@@ -141,8 +161,8 @@ def bound_capture_calendar(calendar):
     return result
 
 class CalendarManager:
-    def __init__(self,cfg,bootstrap,*,builder=build_candidate,clock=time.monotonic):
-        self.cfg=cfg;self.calendar=bootstrap;self.calendar.sha256=getattr(bootstrap,'sha256',file_sha(cfg['official_calendar_path']));self.review_resolved=False
+    def __init__(self,cfg,bootstrap,*,builder=build_candidate,second=second_source,clock=time.monotonic):
+        self.cfg=cfg;self.second=second;self.calendar=bootstrap;self.calendar.sha256=getattr(bootstrap,'sha256',file_sha(cfg['official_calendar_path']));self.review_resolved=False
         self.root=Path(cfg['calendar_manager_root']);self.builder=builder;self.clock=clock;self.pool=None;self.future=None;self.started=None;self.next_check=0;self.pending=None;self.notices=[];self.review_signature=None
         self.retry_count=0;self.regular_due=0;self.reuse_until=None
         self.status={'state':'BOOTSTRAP','version':bootstrap.version,'calendar_sha256':self.calendar.sha256,'coverage_end':bootstrap.last.isoformat(),'last_update':None,'error':None,'pending_candidate':None,'source_check_interval_seconds':CHECK_INTERVAL}
@@ -189,6 +209,32 @@ class CalendarManager:
             if any(known.get(name)!=sha for name,sha in received.items()):return None
             return checked
         except (OSError,KeyError,ValueError,TypeError):return None
+    def check_sources(self):
+        """Runs in the worker thread. A refusal by TAIFEX is still a failure, with the second source attached."""
+        try:return self.builder(self.root,self.cfg.get('calendar_dependency_path'))
+        except OSError as error:
+            detail=getattr(error,'calendar_failure',{})
+            if detail.get('http_status')==403:
+                try:detail['second_source']=self.second(self.calendar,datetime.now(timezone.utc))
+                except (OSError,IncompleteRead,ValueError,KeyError,TypeError) as other:detail['second_source_error']=str(other)[:128]
+            raise
+    def confirmed(self,now,evidence):
+        """Keep using the last verified calendar while a full TAIFEX check is recent."""
+        if not evidence or self.pending or evidence['calendar_sha256']!=self.calendar.sha256:return False
+        try:pointer=load(self.root/'active.json')
+        except (OSError,ValueError):return False
+        if pointer['calendar_sha256']!=self.calendar.sha256 or not pointer.get('difference'):return False
+        return timedelta()<=now-aware(pointer['adopted_at'])<SECOND_SOURCE_MAX_AGE
+    def release_hold(self,state,evidence):
+        # Append the resolution before removing the derived failure latch.
+        path=self.root/'update_hold.json'
+        if path.exists():
+            state.evidence('calendar_update_hold_resolved',{'previous':load(path),'second_source':evidence,'calendar_sha256':self.calendar.sha256,'at':stamp()})
+            path.unlink()
+        # Reviewed notices are checked again below before their own uncertainty is lifted.
+        if not self.notices:
+            if hasattr(self.calendar,'uncertain_after'):del self.calendar.uncertain_after
+            self.status.update(state='ACTIVE',error=None)
     def hold_update(self,now,reason):
         self.reuse_until=None
         self.calendar.uncertain_after=min(getattr(self.calendar,'uncertain_after',now),now)
@@ -221,13 +267,16 @@ class CalendarManager:
                         checked=self.prior_evidence(now,detail['received'])
                     self.retry_count+=1
                 self.next_check=min(clock+delay,self.regular_due) if delay else self.regular_due
+                agreed=self.confirmed(now,detail.get('second_source'))
                 self.pending=None
-                if checked:
+                if agreed:
+                    self.reuse_until=None;self.release_hold(state,detail['second_source'])
+                elif checked:
                     until=checked+timedelta(seconds=CHECK_INTERVAL)
                     if not self.reuse_until:self.reuse_until=(until,clock+(until-now).total_seconds())
                 else:self.hold_update(now,type(error).__name__)
                 retry={'type':type(error).__name__,'previous_calendar_retained':True,**detail,
-                       'using_prior':bool(checked),'prior_checked_at':checked.isoformat() if checked else None,
+                       'using_prior':bool(checked),'using_second_source':agreed,'prior_checked_at':checked.isoformat() if checked else None,
                        'retry_number':self.retry_count if delay else None,'retry_delay_s':delay,
                        'next_check_at':(now+timedelta(seconds=max(0,self.next_check-clock))).isoformat()}
                 self.status.update(last_failure_at=stamp(),pending_candidate=None,source_retry=retry)
@@ -293,7 +342,7 @@ class CalendarManager:
             if self.started>=self.regular_due:
                 self.retry_count=0;self.regular_due=self.started+CHECK_INTERVAL
             self.next_check=self.regular_due
-            self.future=self.pool.submit(self.builder,self.root,self.cfg.get('calendar_dependency_path'))
+            self.future=self.pool.submit(self.check_sources)
         return self.calendar
     def snapshot(self,now=None):
         now=now or datetime.now(timezone.utc)

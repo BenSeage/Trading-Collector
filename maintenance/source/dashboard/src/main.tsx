@@ -328,6 +328,7 @@ function CalendarPage({ s }: { s: Data }) {
  ["目前具備盤曆資格", truth(c.currently_covered)], ["七日內即將到期", truth(c.expires_within_7days)],
  ["最後檢查", time(c.last_check)], ["最後切換", time(c.last_update)], ["更新中", truth(c.update_inflight)],
  ["更新錯誤", c.error ? reasonText(c.error) : '無已觀測錯誤'], ["官方來源", '臺灣期貨交易所年度行事曆、TMF／TX交易規則、盤後交易規則及公告訂閱來源'],
+ ["第二來源", c.source_retry?.using_second_source ? `期交所暫時無法讀取，已用證交所公開資料核對 ${c.source_retry.second_source.years.join('、')} 年休市日` : '未使用'],
  ["解析版本", c.parser_version ?? unknown], ["未解析公告", c.unresolved_notices?.map((n: Data) => n.title).join(' / ') || '無已觀測未解析公告']
  ]}/><p className="footnote">盤曆更新失敗保留上一版；安全切換不重登入。歷史請求保存實際盤曆 SHA-256；原始事件盤曆版本亦與其雜湊綁定。公告需人工處理時不自動清除保守阻擋。</p></Panel><Panel title="實際官方來源與檔案雜湊"><div className="table-scroll"><table><thead><tr><th>來源</th><th>取得時間</th><th>SHA256</th></tr></thead><tbody>{(c.sources??[]).map((x:Data)=><tr key={x.sha256+x.name}><td><a href={x.url} target="_blank" rel="noreferrer">{sourceText(x.name)}</a></td><td>{time(x.fetched_at)}</td><td><code>{x.sha256}</code></td></tr>)}</tbody></table></div></Panel></>;
 }

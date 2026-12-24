@@ -1,32 +1,36 @@
 """One approved Windows boot attempt; no SDK, detached child, retry, or browser."""
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
-import json,os,subprocess,uuid
+import functools,json,os,subprocess,uuid
 from . import VERSION
 from .common import load,file_sha,digest,atomic,aware,integer
 from .session_capacity import boot_id as legacy_guid
 
+@functools.lru_cache(maxsize=1)
 def current_boot():
-    """System event 12 gives an immutable start, independently matched to this OS boot."""
+    """System event 12 gives an immutable start, independently matched to this OS boot.
+
+    Right after a boot Windows can take far longer than usual to answer. A process never
+    outlives its boot, so one success is kept. A failure is not."""
     query = r"""
 $ErrorActionPreference='Stop'
 # Use Windows PowerShell's own event/CIM modules, not a parent pwsh module path.
 $env:PSModulePath=Join-Path $PSHOME 'Modules'
 $event=Get-WinEvent -LogName System -FilterXPath "*[System[Provider[@Name='Microsoft-Windows-Kernel-General'] and EventID=12]]" -MaxEvents 1
 $start=([xml]$event.ToXml()).Event.EventData.Data | Where-Object Name -eq 'StartTime'
-$last=(Get-CimInstance -ClassName Win32_OperatingSystem -Property LastBootUpTime -OperationTimeoutSec 3).LastBootUpTime.ToUniversalTime()
+$last=(Get-CimInstance -ClassName Win32_OperatingSystem -Property LastBootUpTime -OperationTimeoutSec 60).LastBootUpTime.ToUniversalTime()
 [ordered]@{record_id=$event.RecordId; start_time=$start.InnerText; current_boot=$last.ToString('o')} | ConvertTo-Json -Compress
 """
     powershell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     try:
         result=subprocess.run([str(powershell),'-NoProfile','-NonInteractive','-Command',query],
-                              timeout=8,capture_output=True,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+                              timeout=90,capture_output=True,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
         data=json.loads(result.stdout)
         record=data['record_id']
         started=aware(data['start_time']).astimezone(timezone.utc)
         current=aware(data['current_boot'])
     except (OSError,subprocess.SubprocessError,KeyError,TypeError,ValueError) as error:
-        raise RuntimeError('windows_boot_evidence_unavailable') from error
+        raise RuntimeError('windows_boot_evidence_unavailable_'+type(error).__name__) from error
     # Match at CIM's microsecond precision. No wall-clock/uptime estimate or fallback ID.
     if not integer(record,1) or started!=current:
         raise RuntimeError('windows_boot_evidence_mismatch')

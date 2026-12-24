@@ -84,11 +84,17 @@ def official(cfg, scope, now):
         return ref
     name = 'Daily_' + scope['day'].replace('-','_') + '.zip'
     url = 'https://www.taifex.com.tw/file/taifex/Dailydownload/DailydownloadCSV/' + name
+    # The exchange site can refuse programs. A copy the operator downloaded passes the same checks below.
+    placed = directory/'imports'/name
     seed = cfg.get('night_repair_seed')
     if seed and seed['scope']==scope:
         raw = Path(seed['path']).read_bytes()
         if sha256(raw).hexdigest()!=seed['sha256']:
             raise ValueError('night_seed_changed')
+    elif placed.is_file():
+        if placed.stat().st_size>16*1024**2:
+            raise ValueError('night_import_capacity')
+        raw = placed.read_bytes()
     else:
         # An official release can lag the close. Bound requests independently
         # of the SDK, with a persistent receipt for unavailable publications.
@@ -200,7 +206,8 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
         if last>ref['volume']:
             row['wait_reason']='night_capture_conflict'
             continue
-        if last==ref['volume'] and not row['gaps'] and not row['warnings'] and s!=seed:
+        # Trading Engine accepts only a whole-night response, so a night repaired by range still needs one.
+        if last==ref['volume'] and not row['gaps'] and not row['repaired'] and not row['warnings'] and s!=seed:
             row['wait_reason']='no_detected_volume_gap'
             continue
         row['night_reference']=ref
