@@ -5,13 +5,19 @@ import multiprocessing,json,time
 from datetime import datetime,timezone,timedelta
 from .relocation import capture_path
 from .common import load,atomic,canonical,digest,stamp
-from .sqlite_archive import archive_sqlite,prepare_release,execute_release
+from .sqlite_archive import archive_seconds,archive_sqlite,prepare_release,execute_release
+from .archive_redo import REDO
 
 def scheduled_close_window(now,timeout):
     # Match the existing daily Windows trigger, including the trigger minute.
     local=now.astimezone(timezone(timedelta(hours=8)))
     close=local.replace(hour=5,minute=40,second=0,microsecond=0)
     return -60 < (close-local).total_seconds() <= timeout
+
+def seconds_to_close(now):
+    local=now.astimezone(timezone(timedelta(hours=8)))
+    close=local.replace(hour=5,minute=40,second=0,microsecond=0)
+    return (close+timedelta(days=close<=local)-local).total_seconds()
 
 class ArchiveMaintenance:
     def __init__(self,cfg,state,boot):
@@ -23,9 +29,32 @@ class ArchiveMaintenance:
             previous=json.loads(latest[0] or '{}');self.status['last_verification']=previous.get('RoundTripVerification')
         self.recover_release_outcomes()
         self.reset_retention_scan()
+        self.refresh_failed()
+    def refresh_failed(self):
+        """Failed sources stay on C and are never retried by themselves, so a person has to see them."""
+        self.status['failed']=[]
+        for row in self.state.db.execute("SELECT run_id,db_path,manifest FROM archives WHERE status='FAILED' ORDER BY rowid"):
+            source=capture_path(row['db_path'])
+            if source.exists():
+                record=json.loads(row['manifest'] or '{}')
+                self.status['failed'].append({'run_id':row['run_id'],'reason':record.get('detail') or record.get('reason'),
+                    'source_bytes':source.stat().st_size,'redo_planned':row['run_id'] in REDO and not record.get('redo')})
+    def next_archive(self,seconds_left):
+        """The oldest pending source that fits the remaining rest, then an approved redo. A redo is claimed once, durably."""
+        self.status['deferred']=None
+        rows=self.state.db.execute("SELECT * FROM archives WHERE status='PENDING' ORDER BY rowid").fetchall()
+        for run in REDO:
+            row=self.state.db.execute("SELECT * FROM archives WHERE run_id=? AND status='FAILED'",(run,)).fetchone()
+            if row and not json.loads(row['manifest'] or '{}').get('redo'):rows.append(row)
+        for row in rows:
+            source=capture_path(row['db_path'])
+            needed,limit=archive_seconds(source.stat().st_size if source.exists() else 0,self.cfg.get('archive_timeout_seconds',1800))
+            if needed<=seconds_left:return dict(row),min(limit,seconds_left)
+            self.status['deferred']=self.status['deferred'] or row['run_id']
+        return None,None
     def reset_retention_scan(self):
         # Volatile seek position only. The database and run IDs remain authoritative.
-        self.retention_cursor=0
+        self.retention_cursor=0;self.retention_deferred=False
         self.retention_scan={'checked':0,'protected':0,'out_of_scope':0,'complete':False}
         if self.status['retention']['state']=='NO_AUTHORIZED_SOURCE':
             self.status['retention']={'state':'NOT_APPROVED','eligible':False}
@@ -67,7 +96,7 @@ class ArchiveMaintenance:
         return self.pool
     def stop(self):
         if self.work and not self.work[2].done() and not self.cancel_path.exists():atomic(self.cancel_path,{'at':stamp(),'normal_stop':True,'source_must_be_retained':True})
-    def poll(self,*,window,live_safe,free_bytes,resource_snapshot,stopping=False):
+    def poll(self,*,window,live_safe,free_bytes,resource_snapshot,stopping=False,rest_seconds=lambda:float('inf')):
         self.latest_resource=resource_snapshot
         archival_safe=not resource_snapshot.get('C_watermark_policy') or resource_snapshot.get('archive_IO_safe') is True
         reserved=(self.cfg.get('operation_mode')=='long_term' and
@@ -98,11 +127,12 @@ class ArchiveMaintenance:
                     self.completed_release=value['SourcePath']
                     self.status.update(state='C_RELEASE_COMPLETED',retention={'state':'COMPLETED','eligible':True,'run_id':value['run_id']})
             except BaseException as error:
-                if phase=='ARCHIVE':self.state.db.execute("UPDATE archives SET status='FAILED',manifest=? WHERE run_id=?",(canonical({'reason':type(error).__name__,'source_retained':True}).decode(),record['run_id']))
+                if phase=='ARCHIVE':self.state.db.execute("UPDATE archives SET status='FAILED',manifest=? WHERE run_id=?",(canonical({'reason':type(error).__name__,'detail':str(error)[:256],'source_retained':True,**({'redo':1} if record['redo'] else {})}).decode(),record['run_id']))
                 run=(record['record'] if phase=='RELEASE' else record)['run_id']
                 self.state.evidence('live_archive_or_retention_failure',{'phase':phase,'run_id':run,
                     'type':type(error).__name__,'reason':str(error)[:256],'no_unsafe_retry':True})
                 self.status.update(state='REVIEW_REQUIRED' if phase=='RELEASE' else 'FAILED_SOURCE_RETAINED',error=type(error).__name__,retention={'state':'WAITING_SAFETY_CONDITIONS','eligible':False,'reason':str(error)[:256]})
+            self.refresh_failed()
         self.status['inflight']=bool(self.work)
         if self.work or stopping or time.monotonic()<self.next_check:return
         self.next_check=time.monotonic()+5
@@ -113,14 +143,18 @@ class ArchiveMaintenance:
             self.status.update(state='D_RESERVE_PAUSED_LIVE_CONTINUES');return
         if self.status['state']=='RESOURCE_INVENTORY_PAUSED':
             self.status.update(state='IDLE')
+        seconds_left=rest_seconds()
+        if self.cfg.get('operation_mode')=='long_term':seconds_left=min(seconds_left,seconds_to_close(datetime.now(timezone.utc)))
         if self.cfg.get('archive_enabled'):
-            row=self.state.db.execute("SELECT * FROM archives WHERE status='PENDING' ORDER BY rowid LIMIT 1").fetchone()
+            row,limit=self.next_archive(seconds_left)
             if row:
-                self.state.db.execute("UPDATE archives SET status='PROCESSING' WHERE run_id=?",(row['run_id'],))
-                self.work=('ARCHIVE',dict(row),self.executor().submit(archive_sqlite,row['db_path'],row['closure'],self.cfg['live_storage_root'],self.cfg['archive_root'],
-                    minimum_free_bytes=self.cfg['historical_minimum_free_bytes'],timeout_seconds=self.cfg.get('archive_timeout_seconds',1800),dependencies=self.cfg.get('dependency_path'),
+                # A redo interrupted by a restart comes back as PENDING and keeps its claim.
+                row['redo']=row['status']=='FAILED' or bool(json.loads(row['manifest'] or '{}').get('redo'))
+                self.state.db.execute("UPDATE archives SET status='PROCESSING',manifest=? WHERE run_id=?",(canonical({'redo':1}).decode() if row['redo'] else row['manifest'],row['run_id']))
+                self.work=('ARCHIVE',row,self.executor().submit(archive_sqlite,row['db_path'],row['closure'],self.cfg['live_storage_root'],self.cfg['archive_root'],
+                    minimum_free_bytes=self.cfg['historical_minimum_free_bytes'],timeout_seconds=limit,redo=REDO[row['run_id']] if row['redo'] else None,dependencies=self.cfg.get('dependency_path'),
                     progress_path=str(Path(self.cfg['metadata_root'])/'archive_progress.json'),cancel_path=str(self.cancel_path)))
-                self.status.update(state='ARCHIVING',inflight=True,last_run=row['run_id']);self.state.evidence('live_archive_started',{'run_id':row['run_id'],'format':'complete SQLite Zstd'});return
+                self.status.update(state='ARCHIVING',inflight=True,last_run=row['run_id']);self.state.evidence('live_archive_started',{'run_id':row['run_id'],'format':'complete SQLite Zstd','timeout_seconds':round(limit),'redo':row['redo']});return
         if self.cfg.get('retention_policy_path'):
             if self.recovery_hold:return # An unresolved release never becomes a fresh automatic deletion attempt.
             retention=load(self.cfg['retention_policy_path'],65536)
@@ -144,10 +178,15 @@ class ArchiveMaintenance:
                     continue
                 if row['run_id'] in self.retention_attempted:continue
                 if m.get('SchemaVersion')!='IMDC_REVERSIBLE_SQLITE_ZSTD_v1' or not capture_path(m['OriginalPath']).exists():continue
+                needed,limit=archive_seconds(m['OriginalBytes'],self.cfg.get('archive_timeout_seconds',1800))
+                if needed>seconds_left:
+                    self.retention_deferred=True
+                    continue
                 self.retention_attempted.add(row['run_id'])
-                self.work=('PREPARE_RELEASE',dict(row),self.executor().submit(prepare_release,Path(self.cfg['archive_root'])/row['run_id']/'manifest.json',self.cfg,retention,m,reserved,str(self.cancel_path)))
+                self.work=('PREPARE_RELEASE',dict(row),self.executor().submit(prepare_release,Path(self.cfg['archive_root'])/row['run_id']/'manifest.json',{**self.cfg,'archive_timeout_seconds':min(limit,seconds_left)},retention,m,reserved,str(self.cancel_path)))
                 self.status.update(state='VERIFYING_C_RELEASE_ELIGIBILITY',inflight=True);return
-            if len(batch)<32:
+            if len(batch)<32 and self.retention_deferred:self.reset_retention_scan() # Look again in a longer rest.
+            elif len(batch)<32:
                 scan['complete']=True
                 if (scan['out_of_scope'] and scan['checked']==scan['out_of_scope']+scan['protected']
                         and self.status['retention']['state']=='NOT_APPROVED'):

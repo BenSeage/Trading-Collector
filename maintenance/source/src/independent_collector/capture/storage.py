@@ -203,6 +203,8 @@ class CaptureStore:
             'ClockSynchronizationStatus':'UNVERIFIED','ClockMonitor':'wall_vs_monotonic_drift_not_NTP_certification','ExternalArchiveStatus':'UNAVAILABLE',**stats}
     def close(self,clean=True):
         if clean:self.db.execute('UPDATE runs SET closed_at=? WHERE run_id=?',(now(),self.run_id))
+        try:self.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        except sqlite3.Error:pass # Every event is already committed. The host merges the WAL again once readers are gone.
         self.db.close()
 def connect_readonly(path):
     db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=3);db.row_factory=sqlite3.Row;return db

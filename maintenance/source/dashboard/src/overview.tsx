@@ -39,6 +39,8 @@ export function findAlerts(s: Data, now: number, usageIssue: string | null): Ale
     add(h.recovery_watchdog?.state && !/^(STANDBY|RECOVERING)$/.test(h.recovery_watchdog.state), 'warn', '自動恢復：' + stateText(h.recovery_watchdog?.state), 'system');
     add(h.history_paused, 'warn', '歷史補齊已暫停', 'history');
     add(s.history?.review_hold?.reason, 'warn', '歷史補齊停下待審：' + reasonText(s.history?.review_hold?.reason), 'history');
+    const failed = s.archive_status?.failed ?? [];
+    add(failed.length, 'warn', `${failed.length} 份行情檔封存失敗，原始檔已保留在 C 槽`, 'storage');
     add(usageIssue, 'warn', reasonText(usageIssue), 'usage');
     add(s.metadata_error || s.metadata_stale, 'warn', '歷史進度更新失敗，顯示的是舊資料', 'history');
     add(h.calendar_covered === false, 'warn', '目前日期不在交易日曆範圍內', 'calendar');
@@ -130,7 +132,8 @@ function historyActivity(s: Data, now: number): { tone: Tone; state: string; det
 function archiveActivity(s: Data): { tone: Tone; state: string; detail: string } {
     const a = s.archive_status ?? {}, p = a.progress;
     if (a.inflight) return { tone: 'ok', state: '進行中', detail: p ? stateText(p.phase) : stageText(a.state) };
-    if (a.pending_source_bytes > 0) return { tone: 'wait', state: '等待中', detail: `待封存 ${gb(a.pending_source_bytes)}` };
+    if (a.failed?.length) return { tone: 'warn', state: `${a.failed.length} 份失敗`, detail: a.failed.some((f: Data) => f.redo_planned) ? '休市時會重做一次' : `不會自動重試，佔用 ${gb(a.failed.reduce((n: number, f: Data) => n + f.source_bytes, 0))}` };
+    if (a.pending_source_bytes > 0) return { tone: 'wait', state: '等待中', detail: `待封存 ${gb(a.pending_source_bytes)}${a.deferred ? '，等較長的休市時段' : ''}` };
     return { tone: 'wait', state: a.pending_source_bytes === 0 ? '沒有待封存' : unknown, detail: '即時資料會定期壓縮到 D 槽' };
 }
 

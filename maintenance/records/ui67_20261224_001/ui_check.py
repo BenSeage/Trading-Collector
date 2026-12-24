@@ -34,7 +34,7 @@ def health():
     seen={'exchange':now.isoformat(),'trading_date':day,'session':kind};n=int(time.time()*10)%10**7
     chan={f'{c}/{k}':{'events_this_run':n,'last_callback_wall_ns':ns-(400*10**9 if scene=='fault' and c=='MXFA7' and k=='Tick' else 0),
           'accepted_real':{'first':{**seen,'exchange':start.isoformat()},'last':seen}} for c in codes for k in ('Tick','BidAsk')}
-    session=None if scene=='closed' else dict(trading_date=day,kind=kind,start=start.isoformat(),end=end.isoformat(),session_id=day+'-'+kind)
+    session=None if scene in ('closed','archive') else dict(trading_date=day,kind=kind,start=start.isoformat(),end=end.isoformat(),session_id=day+'-'+kind)
     cap=dict(Received=n,Accepted=n,CommittedEvents=n,QueueDepth=0,WriterInFlight=0,WriterAlive=True,CaptureErrors=3 if scene=='fault' else 0,DroppedEvents=0,
              QueueOverflow=0,AcceptedConservationValid=True,ReceivedConservationValid=True)
     paused=json.loads((work/'control.json').read_bytes()).get('history_paused',False) if (work/'control.json').exists() else False
@@ -44,8 +44,9 @@ def health():
         actual_contracts={c:{'Product':p,'ContractMonth':'202701'} for c,p in codes.items()},requested_subscriptions=[[c,k] for c in codes for k in ('Tick','BidAsk')],
         history_paused=paused,history_pending=None,history_processing=False,usage={'bytes':9000000,'limit_bytes':limit,'remaining_bytes':limit-9000000,'connections':1},
         usage_at=time.time(),usage_monitor={'stale':False,'warnings':[]},recovery_watchdog={'state':'STANDBY'},operation_policy={'state':'APPROVED','mode':'long_term'},
-        archive_status={'inflight':False,'pending_source_bytes':22659117056,'state':'IDLE'},
-        historical_scheduler=dict(policy='usage_dynamic_v2',blocking_reasons=[],observed_at=stamp(),market_status='CLOSED' if scene=='closed' else 'OPEN',queued_jobs=6,execution_state='waiting_off_market',
+        archive_status={'inflight':False,'pending_source_bytes':22659117056,'state':'IDLE','failed':[] if scene!='archive' else [
+            {'run_id':'IMDC_TEST_A','reason':'archive_deadline','source_bytes':11116388352,'redo_planned':False},{'run_id':'IMDC_TEST_B','reason':'nonempty_closed_WAL_retained_no_unsafe_checkpoint','source_bytes':3946205184,'redo_planned':False}]},
+        historical_scheduler=dict(policy='usage_dynamic_v2',blocking_reasons=[],observed_at=stamp(),market_status='CLOSED' if scene in ('closed','archive') else 'OPEN',queued_jobs=6,execution_state='waiting_off_market',
             last_request={},traffic=dict(limit_bytes=limit,used_bytes=9000000,available_bytes=limit-61428800,reserve_bytes=52428800,percent_used=1.7,usage_reason=None)),
         resource_supervision=dict(status='HEALTHY',stop_required=False,capacity_mode='long_term',long_term_capacity=dict(C_minimum_free_bytes=53687091200,D_minimum_free_bytes=107374182400),
             latest=dict(C_free_bytes=2.8e11,D_free_bytes=1.5e12,volumes={'C':dict(total_bytes=2e12,used_bytes=1.72e12,free_bytes=2.8e11)})))
@@ -97,6 +98,11 @@ try:
     check('axis labels do not overlap',ask(eval="(()=>{const r=[...document.querySelectorAll('.axis small')].map(e=>e.getBoundingClientRect()).sort((a,b)=>a.left-b.left);return r.every((b,i)=>!i||b.left>=r[i-1].right)})()"))
     ask(shot='night.png')
     show('closed','休市中，等待下一盤');check('closed raises no alert',ask(eval="!document.querySelector('.alerts')"),ask(eval="document.querySelector('.alerts')?.innerText"));ask(shot='closed.png')
+    if int(NAME[1:4])>=68:
+        scene='archive';check('archive failure needs attention',until("!!document.querySelector('.alerts')?.innerText.includes('2 份行情檔封存失敗')"),ask(eval="document.querySelector('main').innerText"))
+        check('archive card reports the failure',ask(eval="[...document.querySelectorAll('.job')].some(j=>j.innerText.includes('2 份失敗')&&j.innerText.includes('14 GB'))"),ask(eval="[...document.querySelectorAll('.job')].map(j=>j.innerText).join()"))
+        ask(shot='archive.png');ask(eval="location.hash='storage';1");check('storage page lists each failure',until("['IMDC_TEST_A：封存逾時','IMDC_TEST_B：停止時留下未合併的暫存檔'].every(x=>document.querySelector('main').innerText.includes(x))"),ask(eval="document.querySelector('main').innerText"))
+        ask(eval="location.hash='overview';1");until(H1)
     show('fault','正在收集日盤行情，但有問題')
     text=ask(eval="document.querySelector('.alerts').innerText");check('fault alerts listed','3 次錯誤' in text and 'MTX' in text,text);ask(shot='fault.png')
     show('offline','券商連線已中斷')

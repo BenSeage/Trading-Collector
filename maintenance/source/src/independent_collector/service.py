@@ -23,6 +23,8 @@ from .reliability import ObservationPublisher,bind_writer_observations
 from .writer_stages import StagedIngress,bind_writer_stages,writer_snapshot
 from .dashboard import Dashboard
 from .operation_policy import is_long,verify_start,valid_runtime,remaining_seconds,public_status
+from .calendar_windows import rest_seconds
+from .sqlite_archive import settle_closed_wal
 
 USAGE_INTERVAL_SECONDS=60
 
@@ -942,7 +944,7 @@ def run(cfg,authorization):
                         state.evidence('live_archive_started',{'run_id':row['run_id'],'format':cfg.get('archive_format','events_jsonl_gz')})
                 if archive_maintenance:
                     try:archive_maintenance.poll(window=window,live_safe=history_healthy and not policy_transient and not service.pending and not service.processing and not maintenance_pending and not (gaps and gaps.work),
-                                                 free_bytes=free,resource_snapshot=resource_snapshot,stopping=stop_requested)
+                                                 free_bytes=free,resource_snapshot=resource_snapshot,stopping=stop_requested,rest_seconds=lambda:rest_seconds(calendar,cfg,now))
                     except Exception as error:
                         archive_maintenance.next_check=time.monotonic()+60
                         archive_maintenance.status.update(state='PAUSED_TEMPORARILY',error=type(error).__name__)
@@ -1036,6 +1038,10 @@ def run(cfg,authorization):
                     observe('closed_capture_archive_registration',lambda:state.db.execute("INSERT OR IGNORE INTO archives VALUES(?,?,?,'PENDING',NULL)",(capture.ingress.run_id,str(capture.db_path),str(closure))))
             if service:pool=service.pool # A replaced history worker is owned here too.
             if pool:pool.shutdown(wait=True,cancel_futures=False)
+            if normal and closure and closure.is_file() and receipt.get('capture',{}).get('complete'):
+                # A gap scan may still have been reading when the writer closed. No reader of ours is left now.
+                merged=observe('closed_capture_wal',lambda:settle_closed_wal(capture.db_path,load(closure,262144)))
+                if merged:observe('closed_capture_wal_evidence',lambda:state.evidence('closed_capture_wal_merged',merged))
             if supervision:
                 supervision_final=supervision.close()
                 observe('resource_close_evidence',lambda:state.evidence('resource_supervision_closed',{**context,'resource_supervision':supervision_final}))

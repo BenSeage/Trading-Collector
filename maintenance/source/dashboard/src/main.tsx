@@ -344,6 +344,7 @@ function LongTermStorage({ s }: { s: Data }) {
  ["全部累計保留", bytes(x.total_bytes)], ["Ｃ槽工作高／低水位", `${bytes(cap.C_work_high_bytes)} / ${bytes(cap.C_work_low_bytes)}`],
  ["Ｃ／Ｄ槽保留空間", `${bytes(cap.C_minimum_free_bytes)} / ${bytes(cap.D_minimum_free_bytes)}`],
  ["封存狀態", stateText(a.state)], ["封存進度", a.progress ? `${stateText(a.progress.phase)} · ${bytes(a.progress.bytes)} / ${bytes(a.progress.source_bytes)}` : '目前無工作'],
+ ["封存失敗", a.failed?.length ? a.failed.map((f: Data) => `${f.run_id}：${reasonText(f.reason)}（${bytes(f.source_bytes)}）`).join('\n') : a.failed ? '沒有' : '尚未取得'],
  ["最近完整性驗證", time(a.last_verification?.VerifiedAt)], ["完整資料庫逐位元還原", truth(a.last_verification?.ExactSQLiteBytesRestored)],
  ["留存政策已核准", truth(r.policy_approved)], ["自動封存啟用", truth(r.archive_enabled)], ["Ｃ槽副本釋放已核准", truth(r.C_release_approved)],
  ["已核對來源", num(r.scan?.checked)], ["最新副本保留", num(r.scan?.protected)], ["釋放授權範圍外", num(r.scan?.out_of_scope)],

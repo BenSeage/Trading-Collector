@@ -2,15 +2,30 @@
 from pathlib import Path
 from datetime import datetime,timezone
 import os,time,json,sqlite3,hashlib,shutil
+from contextlib import closing
 from .relocation import capture_path,binding_matches
 from .common import load,atomic,digest,stamp,canonical
 
 _cancel_path=None
 _work_deadline=float('inf')
+_next_cancel_check=0
+
+def archive_seconds(size,base):
+    """(needed, limit): the rest time a source needs before it may start, and its upper bound once started."""
+    return size/6e6,max(base,size/3e6)
+
+def cancelled():
+    # Checking the file for every row took a third of the verification time.
+    global _next_cancel_check
+    tick=time.monotonic()
+    if not _cancel_path or tick<_next_cancel_check:return False
+    if Path(_cancel_path).exists():return True
+    _next_cancel_check=tick+.25
+    return False
 
 def guard(deadline=None):
     if time.monotonic()>(deadline or _work_deadline):raise TimeoutError('archive_deadline')
-    if _cancel_path and Path(_cancel_path).exists():raise InterruptedError('normal_stop_archive_cancelled_source_retained')
+    if cancelled():raise InterruptedError('normal_stop_archive_cancelled_source_retained')
 
 def file_sha(path):
     value=hashlib.sha256()
@@ -21,13 +36,34 @@ def file_sha(path):
             value.update(block)
     return value.hexdigest()
 
-def safe_source(db_path,closure_path,live_root):
+def settle_closed_wal(db_path,proof):
+    """Merge the WAL a reader left behind after one clean close. Returns None when there is nothing to merge."""
+    db=Path(db_path).resolve();wal=db.with_name(db.name+'-wal')
+    if not wal.exists() or not wal.stat().st_size:return None
+    if proof.get('writer_closed') is not True or proof.get('unknown_tail') is not False or not proof.get('capture',{}).get('complete'):raise ValueError('clean_closed_capture_proof_required')
+    if (db.parent/'sidecar_owner.lock').exists():raise ValueError('capture_writer_lock_present')
+    size=wal.stat().st_size
+    # Closing a writable connection merges the WAL by itself, so qualify through a read-only one first.
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=3)) as link:
+        runs=link.execute('SELECT run_id,closed_at FROM runs').fetchall()
+        rows,last=link.execute('SELECT count(*),max(seq) FROM events').fetchone()
+        if len(runs)!=1 or runs[0][0]!=proof['CaptureRunId'] or not runs[0][1]:raise ValueError('archive_run_not_closed')
+        if rows!=proof['capture']['counters']['CommittedEvents'] or (last or 0)!=rows:raise ValueError('archive_closure_conservation_mismatch')
+    with closing(sqlite3.connect(db.as_uri()+'?mode=rw',uri=True,timeout=3)) as link:
+        busy=link.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]
+    if busy or wal.exists() and wal.stat().st_size:raise RuntimeError('closed_WAL_still_in_use')
+    return {'run_id':proof['CaptureRunId'],'WALBytes':size,'Rows':rows}
+
+def safe_source(db_path,closure_path,live_root,redo=None):
     root=Path(live_root).resolve();db=capture_path(db_path).resolve();closure=capture_path(closure_path).resolve()
     if not db.is_relative_to(root) or not closure.is_relative_to(db.parent) or db.name!='capture.sqlite3':raise ValueError('own_closed_SQLite_scope_required')
     if db.is_symlink() or db.parent.is_symlink() or closure.is_symlink():raise ValueError('archive_reparse_source_forbidden')
     proof=load(closure)
     if proof.get('writer_closed') is not True or proof.get('unknown_tail') is not False or not proof.get('capture',{}).get('complete'):raise ValueError('clean_closed_capture_proof_required')
     if (db.parent/'sidecar_owner.lock').exists():raise ValueError('capture_writer_lock_present')
+    if redo:
+        if (proof['CaptureRunId'],proof['DatabaseId'],file_sha(closure))!=(redo['run_id'],redo['DatabaseId'],redo['ClosureSHA256']):raise ValueError('archive_redo_binding_mismatch')
+        settle_closed_wal(db,proof)
     wal=db.with_name(db.name+'-wal')
     if wal.exists() and wal.stat().st_size:raise ValueError('nonempty_closed_WAL_retained_no_unsafe_checkpoint')
     from .capture.storage import database_binding
@@ -37,7 +73,7 @@ def safe_source(db_path,closure_path,live_root):
 
 def verify_closed(db_path,proof,deadline):
     db=sqlite3.connect(Path(db_path).resolve().as_uri()+'?mode=ro',uri=True,timeout=.1);db.row_factory=sqlite3.Row
-    db.execute('PRAGMA query_only=ON');db.set_progress_handler(lambda:int(time.monotonic()>deadline or bool(_cancel_path and Path(_cancel_path).exists())),1000)
+    db.execute('PRAGMA query_only=ON');db.set_progress_handler(lambda:int(time.monotonic()>deadline or cancelled()),1000)
     try:
         if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('archive_SQLite_integrity_failure')
         rows=0;previous='0'*64;last=0;counts={}
@@ -55,6 +91,9 @@ def verify_closed(db_path,proof,deadline):
         expected=counters.get('CommittedEvents',counters.get('PersistedEvents'))
         if expected is None or expected!=rows or counters.get('Accepted')!=rows:raise ValueError('archive_closure_conservation_mismatch')
         return {'SQLiteIntegrity':'ok','FIFO':True,'HashChain':True,'Rows':rows,'Tip':previous,'ByKind':counts,'SourceCompleteness':'UNKNOWN'}
+    except sqlite3.OperationalError:
+        guard(deadline) # Name a deadline or a normal stop instead of SQLite's bare "interrupted".
+        raise
     finally:db.close()
 
 def verify_archive(folder,*,deadline=None,minimum_free_bytes=0,dependencies=None,cancel_path=None):
@@ -83,7 +122,7 @@ def verify_archive(folder,*,deadline=None,minimum_free_bytes=0,dependencies=None
         # Only the derived temporary restoration, never the C source, may be removed here.
         if restore.resolve().parent==folder.resolve():restore.unlink(missing_ok=True)
 
-def archive_sqlite(db_path,closure_path,live_root,archive_root,*,minimum_free_bytes,max_source_bytes=50000000000,timeout_seconds=1800,dependencies=None,progress_path=None,cancel_path=None):
+def archive_sqlite(db_path,closure_path,live_root,archive_root,*,minimum_free_bytes,max_source_bytes=50000000000,timeout_seconds=1800,dependencies=None,progress_path=None,cancel_path=None,redo=None):
     global _cancel_path,_work_deadline
     _cancel_path=cancel_path;_work_deadline=time.monotonic()+timeout_seconds
     from .history import _deps
@@ -92,10 +131,10 @@ def archive_sqlite(db_path,closure_path,live_root,archive_root,*,minimum_free_by
         import psutil
         if os.name=='nt':psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
     except (ImportError,OSError):pass
-    began=time.monotonic();deadline=began+timeout_seconds;db,closure,proof,binding=safe_source(db_path,closure_path,live_root)
+    began=time.monotonic();deadline=began+timeout_seconds;db,closure,proof,binding=safe_source(db_path,closure_path,live_root,redo)
     size=db.stat().st_size
     if size>max_source_bytes:raise ValueError('archive_source_size_bound')
-    root=Path(archive_root).resolve();root.mkdir(parents=True,exist_ok=True);target=root/proof['CaptureRunId'];part=target.with_name(target.name+'.part')
+    root=Path(archive_root).resolve();root.mkdir(parents=True,exist_ok=True);target=root/proof['CaptureRunId'];part=target.with_name(target.name+('.redo1.part' if redo else '.part'))
     if target.exists():
         m=load(target/'manifest.json')
         if m.get('CollectorSource')!=binding or m['OriginalSHA256']!=file_sha(db):raise ValueError('existing_archive_source_mismatch')
