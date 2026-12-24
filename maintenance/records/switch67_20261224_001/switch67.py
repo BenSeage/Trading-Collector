@@ -173,17 +173,19 @@ class Switch:
                 'request_inflight_or_unknown': none("SELECT 1 FROM requests WHERE state IN ('INFLIGHT','UNKNOWN')"),
                 'publication_prepared': none("SELECT 1 FROM publication WHERE state='PREPARED'"),
                 'archive_processing': none("SELECT 1 FROM archives WHERE status='PROCESSING'"),
+                # A stop would mark a running archive FAILED, and that is never retried by itself.
+                'archive_worker_busy': (health.get('archive_status') or {}).get('inflight') in (None, False),
                 'other_session_unresolved': [r['id'] for r in State.session_blockers(SimpleNamespace(db=db))]
                     == ([owner['run_id']] if owner else []),
                 'maintenance_hold_present': not self.hold.exists(),
                 'market_not_closed_through_window': window_status(calendar, self.op.template, now())['market_status'] == 'CLOSED'
-                    and opening is not None and opening - end >= timedelta(hours=1),
+                    and opening is not None and opening - end >= timedelta(minutes=30),
                 'disk_space': shutil.disk_usage(self.root).free > self.op.template['minimum_free_bytes']
                     + 3 * (self.meta / 'jobs.sqlite3').stat().st_size,
             }
         if stopped:
             # Nothing runs, so the sealed shutdown receipt stands in for the live health checks.
-            for name in ('owner_not_running', 'not_running_connected_fresh', 'writer_not_clean', 'history_in_progress'):
+            for name in ('owner_not_running', 'not_running_connected_fresh', 'writer_not_clean', 'history_in_progress', 'archive_worker_busy'):
                 del checks[name]
             try:
                 self.verify_closed(load(self.meta / 'owner.json'))

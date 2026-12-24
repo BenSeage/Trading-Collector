@@ -133,7 +133,7 @@ def build():
     (meta / 'sdk-home/private-cache.txt').write_text('fixture')
 
 
-def calendar(meta, *, closed):
+def calendar(meta, *, closed, opens=None):
     """The current official calendar. For a closed market, remove only sessions around the test time."""
     active = load(ROOT / 'research_live/independent_market_collector_v3/metadata/calendar/active.json')
     folder = Path(active['folder'])
@@ -142,6 +142,9 @@ def calendar(meta, *, closed):
     if closed:
         a, b = utc() - timedelta(hours=3), utc() + timedelta(hours=12)
         value['sessions'] = [s for s in value['sessions'] if at(s['end']) < a or at(s['start']) > b]
+        if opens:
+            later = min((s for s in value['sessions'] if at(s['start']) > b), key=lambda s: at(s['start']))
+            later['start'] = (utc() + opens).astimezone(at(later['start']).tzinfo).isoformat()
         ordered = sorted(value['sessions'], key=lambda s: at(s['start']))
         for r in proof['coverage']:
             r['sessions_sha256'] = digest([s for s in ordered if at(s['start']) < at(r['end']) and at(s['end']) > at(r['start'])])
@@ -492,6 +495,14 @@ def blocked_before_stop():
         sql(text)
         c.refused('stop', reason)
         sql(undo)
+    c.mode('archiving')
+    time.sleep(1)
+    c.refused('stop', 'archive_worker_busy')
+    c.mode('normal')
+    time.sleep(1)
+    calendar(c.meta, closed=True, opens=timedelta(minutes=145))
+    c.refused('stop', 'market_not_closed_through_window')  # Approval ends in 120 minutes, 25 before the opening.
+    calendar(c.meta, closed=True)
     hold = c.meta / 'collector_recovery/maintenance.json'
     put(hold, {})
     c.refused('stop', 'maintenance_hold_present')

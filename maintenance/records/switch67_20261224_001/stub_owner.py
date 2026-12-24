@@ -43,6 +43,8 @@ def serve(config, mode):
         if (Path(cfg['credential_file']).parent / 'halt').exists():
             os._exit(0)
         health.update(change, observed_at=stamp())
+        marker = Path(cfg['credential_file']).parents[1] / 'fixture-mode.txt'
+        health['archive_status'] = {'inflight': marker.read_text() == 'archiving'}
         try:
             atomic(meta / 'health.json', health)
         except PermissionError:
