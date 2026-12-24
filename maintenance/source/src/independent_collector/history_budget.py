@@ -156,7 +156,7 @@ def cost_samples(requests):
 def estimate(job, samples):
     repair = job.get('repair')
     method = job.get('method', 'ticks')
-    night = repair and repair['session'] == 'night'
+    night = repair and repair['query_type'] == 'AllDay'
     if night:
         # AllDay can also carry the official day session. Reserve for an
         # empirical whole response PLUS the independently known night volume.
@@ -248,7 +248,7 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
                     (r['state']!='NOT_DISPATCHED' or not r.get('dispatch_method') or
                      r.get('dispatch_at') is not None or r.get('sdk_entered_at') is not None or r.get('response_at') is not None)}
     cooling = {r['work_key'] for r in requests if r.get('work_key') and (r.get('local_retry_at') or 0)>now.timestamp()}
-    repairs = [r for r in context.get('repairs', ()) if r['session'] == 'day'
+    repairs = [r for r in context.get('repairs', ()) if r['query_type'] == 'RangeTime'
                or (cfg.get('night_native_repair') == 'closed_all_day_v1' and r['session'] == 'night'
                    and r['query_type'] == 'AllDay' and now > aware(r['end']))]
     planned = plan(calendar, jobs, cfg, now, repairs)['jobs']
@@ -257,14 +257,14 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
     planned = [j for j in planned if history_work_key(j['day'],repair=j.get('repair'),minute=j.get('minute')) not in blocked_work]
     planned.sort(key=lambda j:(j['priority'],-int(j['day'].replace('-',''))))
     recent = set(calendar.completed(now)[-RECENT_SESSIONS:])
-    candidates = [j for j in planned if (not j.get('repair') or j['repair']['session'] == 'night' or
-                  now > aware(j['day']+'T'+j['repair']['time_end']+'+08:00')+timedelta(seconds=1))
+    candidates = [j for j in planned if (not j.get('repair') or j['repair']['query_type'] == 'AllDay' or
+                  now > aware(j['repair'].get('civil_date',j['day'])+'T'+j['repair']['time_end']+'+08:00')+timedelta(seconds=1))
                   and (not live or (j.get('repair') or j.get('minute')) and (j['day'] in recent or j['day'] == live['trading_date']))]
     past_work=sum((r.get('dispatch_at') is not None or r.get('dispatch_method') is None)
                   and not r.get('market_day') for r in requests if r['state']!='NOT_DISPATCHED')
     if not live and past_work % 8 == 7:
         candidates.sort(key=lambda j: (j['priority'] < 4, j['priority']))
-    # A proved daytime gap can run as soon as its right-hand overlap is
+    # A proved gap in the open session can run as soon as its right-hand overlap is
     # captured. Never ask for the still-forming tail of the market.
     if context.get('coverage_startup_pending') and live and not candidates:
         reasons.append('coverage_startup_pending')

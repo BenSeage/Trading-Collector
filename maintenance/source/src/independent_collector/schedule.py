@@ -27,7 +27,7 @@ def plan(calendar,jobs,cfg,now,repairs=()):
     seen=[d for d,j in {**legacy,**current}.items() if j['acquired']]
     edge=min(seen) if seen else min(dates)
     def repair_eligible(r):
-        if r['session']=='night':
+        if r['query_type']=='AllDay':
             if cfg.get('night_native_repair')!='closed_all_day_v1' or now<=aware(r['end']):return False
             from .night_plan import validate_plan
             try:validate_plan(r,calendar)

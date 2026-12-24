@@ -341,7 +341,7 @@ class Owner:
                     raise RuntimeError('night_repair_not_authorized')
                 from .night_plan import validate_plan
                 validate_plan(repair,night_calendar)
-            elif (repair['session'],repair['query_type'])==('day','RangeTime'):
+            elif repair['session'] in ('day','night') and repair['query_type']=='RangeTime':
                 if not all(re.fullmatch(r'\d\d:\d\d:\d\d',repair[k]) for k in ('time_start','time_end')) or not repair['time_start']<repair['time_end']:
                     raise RuntimeError('gap_range_time_unqualified')
                 kwargs={'query_type':self.sdk.TicksQueryType.RangeTime,'time_start':repair['time_start'],'time_end':repair['time_end']}
@@ -374,7 +374,10 @@ class Owner:
                 if not future.done():future.set_exception(error if isinstance(error,SnapshotFailure) else SnapshotFailure('historical_export_failed',{'payload':None,'RawCompleteSDKExport':False,'reasons':[type(error).__name__]}))
             finally:self.query_pending=False
         self.stage='history_request';future.SDK_entry_at=time.time();future.SDK_entry_perf_ns=time.perf_counter_ns();self.progress['history_requests_sent']+=1
-        if method=='ticks':kwargs['date']=day
+        if method=='ticks':
+            # A night is filed under the civil date it ends on, not its trading date.
+            night=repair and repair['session']=='night'
+            kwargs['date']=(repair.get('query_date') or repair['end'][:10]) if night else day
         try:getattr(self.api,method)(contract=c,timeout=0,cb=complete,**kwargs)
         except BaseException:self.query_pending=False;raise
     def refresh(self):

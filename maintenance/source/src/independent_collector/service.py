@@ -243,7 +243,7 @@ class Service:
     def repairs(self):
         candidates=self.gap_observer.candidates() if self.gap_observer else ()
         if self.cfg.get('history_accounting')!=DYNAMIC or self.cfg.get('night_native_repair')!='closed_all_day_v1':
-            return [r for r in candidates if r['session']=='day']
+            return [r for r in candidates if r['query_type']=='RangeTime']
         return candidates
     def minute_jobs(self,now):
         if not self.gap_observer or not self.gap_observer.ready:
@@ -449,7 +449,7 @@ class Service:
                 if self.current_repair:
                     repair=self.current_repair
                     meta.update(requested_contract=repair['contract'],requested_query_type=repair['query_type'],
-                                GapRepairPlan=repair,contract_type='ACTUAL_MONTH_NIGHT' if repair['session']=='night' else 'ACTUAL_MONTH_RANGE')
+                                GapRepairPlan=repair,contract_type='ACTUAL_MONTH_NIGHT' if repair['query_type']=='AllDay' else 'ACTUAL_MONTH_RANGE')
                 elif not self.current_minute and day in CLOSED_NIGHTS:
                     meta['ClosedNightScope']=closed_night(day)
                 if self.current_minute:
@@ -466,7 +466,7 @@ class Service:
                 if self.current_repair:
                     repair=self.current_repair
                     meta.update(GapRepairPlan=repair,requested_contract=repair['contract'],requested_query_type=repair['query_type'],
-                                contract_type='ACTUAL_MONTH_NIGHT' if repair['session']=='night' else 'ACTUAL_MONTH_RANGE')
+                                contract_type='ACTUAL_MONTH_NIGHT' if repair['query_type']=='AllDay' else 'ACTUAL_MONTH_RANGE')
                 if self.current_minute:meta.update(MinuteBarPlan=self.current_minute,requested_contract=self.current_minute['contract'],requested_query_type='SingleDate')
                 try:self.processing=(r,self.submit_work(save_snapshot_failure,c['historical_storage_root'],r,error.evidence,meta,268435456,c.get('dependency_path')),{'usage_unknown':True})
                 except Exception as dispatch:
@@ -565,7 +565,7 @@ class Service:
             reserved=c['historical_request_reservation_bytes']
         day=candidate['day'];r=uuid.uuid4().hex
         repair=candidate.get('repair');minute=candidate.get('minute')
-        night=repair and repair['session']=='night'
+        night=repair and repair['query_type']=='AllDay'
         data_calendar=self.calendar if repair or minute else for_request(c,day,self.calendar)
         s.reserve(r,day,cycle,reserved,usage,now.timestamp(),repair=repair,
                   method=candidate.get('method','ticks') if dynamic else None,minute=minute)

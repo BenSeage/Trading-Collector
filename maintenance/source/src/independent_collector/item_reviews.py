@@ -57,7 +57,7 @@ def validate_scope(request_id, row, job):
         plan = json.loads(row['plan'])
         if m.get('GapRepairPlan') != plan or row['state'] not in ('FAILED','VALIDATED'):
             return
-        query='AllDay' if plan['session']=='night' else 'RangeTime'
+        query=plan['query_type']
         key,method,source = 'range:'+row['gap_id'],'ticks','Shioaji_HistoricalTicks'
     else:
         plan = {'contract':'TMFR1','session':'all_day'}

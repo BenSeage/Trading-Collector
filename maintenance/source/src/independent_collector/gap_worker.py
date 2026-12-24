@@ -102,7 +102,7 @@ class GapObserver:
         for row in recent:
             m=json.loads(row['manifest']);p=m['GapRepairPlan'];verified=m.get('GapCoverageProof',{})
             if verified.get('coverage_verified') and verified.get('gap_id')==p['id']:
-                p={**p,'coverage_verified':True,'source':{'kind':'verified_history_range','request_id':m['request_id'],
+                p={**p,'id':p.get('gap_id',p['id']),'coverage_verified':True,'source':{'kind':'verified_history_range','request_id':m['request_id'],
                    'raw_sha256':m['raw_response_sha256'],'files':m['files'],'folder':m['final'],
                    'source_rows':verified['source_rows']}}
                 available.append(p)
@@ -242,6 +242,12 @@ class GapObserver:
             WHERE r.state!='NOT_DISPATCHED' OR d.request_id IS NULL
                 OR d.dispatched_at IS NOT NULL OR d.sdk_entered_at IS NOT NULL OR d.response_at IS NOT NULL""")}
 
+    def answered_without_proof(self,gap_id):
+        """The first query date was answered, and its answer did not prove the gap."""
+        return self.state.db.execute("""SELECT 1 FROM gap_repair_requests g JOIN requests r ON r.id=g.request_id
+            JOIN history_dispatch d ON d.request_id=r.id
+            WHERE g.gap_id=? AND r.state='FAILED' AND d.response_at IS NOT NULL LIMIT 1""",(gap_id,)).fetchone() is not None
+
     def candidates(self):
         self.incremental_screen=None
         if not self.ready or self.snapshot.get('state')=='CALENDAR_UNKNOWN':return []
@@ -251,17 +257,18 @@ class GapObserver:
         hints=self.snapshot.get('candidates',[])
         pending=[j for j in hints if j['id'] not in attempts]
         anchors={}
-        if any(j['session']=='day' for j in pending):
+        if any(j['query_type']=='RangeTime' for j in pending):
             anchors={g['id']:g for row in self.snapshot['rows'] for g in requests_for(row,0)}
         qualified={}
         for job in pending:
-            if job['session']=='day':
+            if job['query_type']=='RangeTime':
+                if job.get('gap_id') and not self.answered_without_proof(job['gap_id']):continue
                 proof=anchors.get(job['id'])
                 if not proof or any(job.get(k)!=v for k,v in proof.items() if k!='priority'):continue
             qualified.setdefault(job['id'],job)
         self.incremental_screen=dict(indexed=len(hints),
             attempted=len(hints)-len(pending),
-            unproven=sum(j['session']=='day' and j['id'] not in qualified for j in pending))
+            unproven=sum(j['query_type']=='RangeTime' and j['id'] not in qualified for j in pending))
         return list(qualified.values())
 
     def closed(self,run,boot,receipt):

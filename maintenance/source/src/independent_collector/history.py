@@ -209,7 +209,7 @@ def stage(root,request_id,payload,meta,calendar_value,max_bytes=268435456,depend
         from .gap_coverage import range_proof
         import re
         code=repair['contract']
-        night=repair['session']=='night'
+        night=repair['query_type']=='AllDay'
         if not re.fullmatch(r'TMF[A-L]\d',code):raise ValueError('invalid_actual_contract_path')
         try:
             if info['SchemaIntegrity']!='VALIDATED' or (not night and info['SessionCoverage']['Status']=='PARTIAL'):

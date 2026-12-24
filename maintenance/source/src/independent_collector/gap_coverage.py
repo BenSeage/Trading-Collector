@@ -328,22 +328,35 @@ def collect_trades(scope, sources):
 
 
 def requests_for(row, priority):
-    """Only single-civil-day daytime RangeTime entry is enabled by this policy."""
+    """RangeTime repairs whose two anchors lie on one civil day, day or night.
+
+    The supplier files a night under the civil date it ends on. A second plan asks
+    for the civil date of the trades, and only runs once the first one has failed.
+    Neither answer counts without the overlap and lot proof."""
     from datetime import timezone
+    def civil(ns):return datetime.fromtimestamp(ns//CLOCK_TICK,timezone.utc).date().isoformat()
     scope=row['scope']
     if row['quality']!='observed_prefix' or scope['product']!='TMF' or scope['channel']!='Tick':
         return []
-    return [{**scope,**g,'priority':priority,'requested_contract':scope['contract'],
+    plans=[{**scope,**g,'priority':priority,'requested_contract':scope['contract'],
              'query_type':'RangeTime',
              'time_start':datetime.fromtimestamp(max(wall_ns(aware(scope['start']))//CLOCK_TICK,g['left_overlap'][0][0]//CLOCK_TICK-1),timezone.utc).strftime('%H:%M:%S'),
              'time_end':datetime.fromtimestamp(min(wall_ns(aware(scope['end']))//CLOCK_TICK,g['right_overlap'][-1][0]//CLOCK_TICK+1),timezone.utc).strftime('%H:%M:%S')}
-            for g in row['gaps'] if g['reason']=='paired_cumulative_gap' and scope['session']=='day'
+            for g in row['gaps'] if g['reason']=='paired_cumulative_gap'
             and g['left']//CLOCK_TICK<g['right']//CLOCK_TICK
             and len(g['left_overlap'])>=3 and len(g['right_overlap'])>=3
             and g['left_overlap'][0][0]<g['left_overlap'][-1][0]
             and g['right_overlap'][0][0]<g['right_overlap'][-1][0]
-            and datetime.fromtimestamp(g['left']//CLOCK_TICK,timezone.utc).date().isoformat()==scope['day']
-            and datetime.fromtimestamp(g['right']//CLOCK_TICK,timezone.utc).date().isoformat()==scope['day']]
+            and civil(g['left_overlap'][0][0])==civil(g['right_overlap'][-1][0])
+            and (scope['session']=='night' or civil(g['left'])==scope['day'])]
+    if scope['session']=='day':return plans
+    result=[];ends=aware(scope['end']).astimezone(TPE).date().isoformat()
+    for p in plans:
+        day=civil(p['left'])
+        result.append({**p,'civil_date':day,'query_date':ends})
+        if day!=ends:
+            result.append({**p,'civil_date':day,'query_date':day,'gap_id':p['id'],'id':digest([p['id'],'civil_date'])})
+    return result
 
 
 def observe(cfg, calendar, now, active_path, recent, contracts, history, published, *, check_writer=None):
@@ -478,17 +491,17 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
         # A failed rescan cannot reconstruct the two anchors. Display the exact
         # committed repair independently. Do not recreate live coverage or jobs.
         if ('source_proof_unavailable' in uncertain and
-                (scope['product'],scope['session'],scope['channel'])==('TMF','day','Tick')):
+                (scope['product'],scope['channel'])==('TMF','Tick')):
             seen={r['id'] for r in repaired}
             for manifest in history:
                 plan=manifest.get('GapRepairPlan',{})
-                key=plan.get('id')
+                key=plan.get('gap_id',plan.get('id'))
                 if (key in seen or key not in ready or plan.get('query_type')!='RangeTime'
                         or any(plan.get(k)!=v for k,v in scope.items())):continue
                 source=ready[key]['source']
                 proof=manifest.get('GapCoverageProof',{})
                 if (manifest['request_id']!=source['request_id'] or proof.get('coverage_verified') is not True
-                        or proof['gap_id']!=key or proof['source_rows']!=source['source_rows']
+                        or proof['gap_id']!=plan['id'] or proof['source_rows']!=source['source_rows']
                         or manifest['ContractVerified'] is not True or manifest['ActualContract']!=scope['contract']
                         or manifest['ActualDeliveryMonth']!=scope['month'] or manifest['OfficialTradingDate']!=scope['day']
                         or (proof['left'],proof['right'],proof['gap_volume'])!=(plan['left'],plan['right'],plan['missing_volume'])):
@@ -518,8 +531,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
               'quality':'unknown' if uncertain or not found else 'observed_prefix',
               'completeness':'NOT_PROVEN','historical_book_reconstruction':False}
         item['wait_reason']=('book_backfill_unavailable' if scope['channel']=='BidAsk' else 'product_budget_not_enabled'
-                             if scope['product']!='TMF' else 'night_range_semantics_unverified' if scope['session']=='night' and gaps
-                             else ('waiting_history_eligibility' if cfg.get('history_accounting')=='usage_dynamic_v2'
+                             if scope['product']!='TMF' else ('waiting_history_eligibility' if cfg.get('history_accounting')=='usage_dynamic_v2'
                                    else 'waiting_off_market_or_quota') if requests_for(item,item['priority'])
                              else 'needs_qualified_anchors' if gaps or uncertain else 'no_detected_volume_gap')
         output.append(item)
@@ -536,7 +548,7 @@ def range_proof(payload, target, *, local=False):
     from datetime import timezone
     ts=payload['ts'];stamps=[int(t) for t in ts]
     left,right=target['left_overlap'],target['right_overlap']
-    date=datetime.fromisoformat(target['day']).replace(tzinfo=timezone.utc)
+    date=datetime.fromisoformat(target.get('civil_date',target['day'])).replace(tzinfo=timezone.utc)
     def wall_clock(value):
         t=datetime.strptime(value,'%H:%M:%S')
         return int(date.replace(hour=t.hour,minute=t.minute,second=t.second).timestamp())*CLOCK_TICK
