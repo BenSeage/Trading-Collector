@@ -89,11 +89,8 @@
 !/maintenance/records/ui67_20261224_001/
 /maintenance/records/ui67_20261224_001/*
 !/maintenance/records/ui67_20261224_001/README.md
-!/maintenance/records/ui67_20261224_001/overview.tsx
-!/maintenance/records/ui67_20261224_001/overview.css
-!/maintenance/records/ui67_20261224_001/patch.py
-!/maintenance/records/ui67_20261224_001/preview.py
-!/maintenance/records/ui67_20261224_001/build_preview.sh
+!/maintenance/records/ui67_20261224_001/ui_check.py
+!/maintenance/records/ui67_20261224_001/ui_check.mjs
 !/maintenance/records/switch64_20261224_001/
 /maintenance/records/switch64_20261224_001/*
 !/maintenance/records/switch64_20261224_001/README.md

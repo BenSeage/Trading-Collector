@@ -48,3 +48,5 @@ main{padding-top:24px}
 .notice,.synthetic{font-size:13px}
 .history-page .legend,.history-page .footnote{font-size:12px}.history-page .cell{font-size:11px;min-height:24px;line-height:22px}.history-page .week-labels{font-size:11px}
 .page-title p,.metric>span,.metric small,.fields,td,.sub,.tools button,.tools select,.footnote,.log-row p,.trend-title,.trend-foot{font-size:12px}th{font-size:11px}.eyebrow{font-size:11px;letter-spacing:0}.panel-head h2{font-size:14px}
+/* An interrupted stream keeps the last numbers but must not look current. */
+.now-page.stale>:not(.hero),.now-page.stale .timeline{opacity:.45}

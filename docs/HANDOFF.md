@@ -1,6 +1,6 @@
 # Collector 交接快照
 
-**2026-12-24 10:25，Asia/Taipei。主畫面改版預覽已備妥，等待使用者確認方向。** 編輯前 HEAD 與遠端均為 `f6336fcd5649358cb72132760919d2ee6e779df9ae5136f4973c0930e810d514`。只新增 [ui67 預覽](../maintenance/records/ui67_20261224_001/README.md)及文件，`maintenance/source`、槽與現役未改。預覽只轉送現役介面的讀取要求，沒有控制、登入或下載。10:23 讀回現役 r066 為 `RUNNING / CONNECTED`，PID 44972，保存錯誤 0。下一步見 [T17](TASKS.md)。
+**2026-12-24 10:35，Asia/Taipei。r067 視覺化主畫面已離線建置並通過隔離驗證，未部署。** 使用者 10:25 同意預覽方向。`maintenance/source` 由 r066 前進至 r067，只改 Dashboard、版本號與留存來源清單。`CURRENT.json` 為 `r067 / offlineOnly=true`。編輯前 HEAD 與遠端均為 `b3e452ab57e18db38d51865ff16fe55581c0d459dd5197db2d91192eae954a69`。識別、測試與限制見 [r067 紀錄](../maintenance/records/ui67_20261224_001/README.md)。現役仍為 r066，沒有啟停、登入或下載。尚無 r066 至 r067 的切換工具，下一步見 [T17](TASKS.md)。
 
 **2026-12-24 08:34，Asia/Taipei。現役為 IMDC-001-r066，運行中且已連線。** 使用者 08:29 同意略過休市檢查並立即安裝。08:33:37 依 05:20 的關閉收據接手，08:33:58 安裝完成，08:34:04 新 Owner 啟動，登入一次。Run `IMDC_R066_20261224T003400Z_8d1cbacd`，PID 44972。讀回時 Writer 正常，錯誤、漏失與佇列均為 0，四項 Windows 工作均指向 r066，自動恢復已啟用。見 [切換紀錄](../maintenance/records/switch66_20261224_001/README.md)。日盤行情存檔與六夜下載在此時尚未觀測。下文 r063 為現役的敘述是較早快照。
 

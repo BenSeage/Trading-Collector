@@ -33,7 +33,7 @@
 | 資料發布 | `history_schema.validate_ticks`、`history.stage / verify_roundtrip / publish`、`State.staged / commit_publication`。分查 `requests`、`history_dispatch`、`publication`、`history_item_reviews`。發布完成、驗證狀態、用途資格可以不同。`release_observed` 另記預算解除。 |
 | 讀取資格 | `item_reviews.py`、`review_index.py`、`session_quality.py`、`reference_minutes.py`、`chart_use.py`。原始發現、追加裁決與分盤用途各自保留。跨來源以 Request、Manifest、列界及月份驗證，不能靠日期相同合併。 |
 | 背景索引 | `gap_worker.GapObserver.poll / _publish` 重核範圍，寫 `capture_coverage_index` 與 `capture_coverage.json`。兩份結果都要讀回，不假定跨檔案是同一 SQLite 交易。`archive_maintenance.py`、`archive.py`、`sqlite_archive.py` 管理封存和留存。 |
-| Dashboard | `dashboard.Dashboard.update`、`dashboard_projection.py`、`dashboard_cold.py`、`dashboard_revision.py` 組裝快照。Metadata 約每 10 秒檢查，分組讀取有 50 ms 預算。SSE 連線、資料成功時間、檢查時間、錯誤、過期分開。明細按需讀取。一般刷新不掃逐筆。 |
+| Dashboard | `dashboard.Dashboard.update`、`dashboard_projection.py`、`dashboard_cold.py`、`dashboard_revision.py` 組裝快照。Metadata 約每 10 秒檢查，分組讀取有 50 ms 預算。SSE 連線、資料成功時間、檢查時間、錯誤、過期分開。明細按需讀取。一般刷新不掃逐筆。r067 起主畫面在 `dashboard/src/overview.tsx`，原總覽欄位在 `#system`。 |
 
 ### r064 新增的夜盤事後用途
 

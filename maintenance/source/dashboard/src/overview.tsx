@@ -158,7 +158,7 @@ export function Now({ s, now, live, usageIssue }: { s: Data; now: number; live: 
     const percent = total > 0 && typeof summary.processed_eight_days === 'number' ? Math.floor(summary.processed_eight_days / total * 100) : null;
     const traffic = s.historical_scheduler?.traffic ?? {}, disk = s.storage?.latest ?? {}, volume = disk.volumes?.C, floor = s.storage?.long_term_capacity ?? {};
     const rate = s.series?.at(-1)?.rate;
-    return <div className="now-page">
+    return <div className={'now-page' + (s.state && !live ? ' stale' : '')}>
         <section className={'hero ' + tone}>
             <div className="hero-head">
                 <span className="pulse" aria-hidden="true"/>
