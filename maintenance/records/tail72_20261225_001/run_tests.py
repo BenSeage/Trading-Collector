@@ -121,8 +121,8 @@ else:
         try:out=night_plan.closed_nights({'night_native_repair':night_plan.POLICY},cal,when,[r],list(published),[])
         finally:gap_coverage.published_source_valid=kept
         return len(out),r['wait_reason']
-    unseen={**ref,'close_observed':False};exact={**ref,'volume':164249}
-    check('unobserved_close_is_not_asked',flow(unseen,repaired=[1])==(0,'night_close_not_observed'))
+    # An unheard close is asked with a weaker reference, see rows72. It never passes as a proven total.
+    check('unobserved_close_never_claims_a_proven_total',live_reference(scope,[source(inside)],[end])['basis']!=ref['basis'] and flow({**ref,'close_observed':False},repaired=[1])==(0,'night_plan_unverified'))
     check('night_without_live_is_not_asked',flow(None,warnings=['no_qualified_tick_evidence'])==(0,'night_live_totals_missing'))
     check('waits_20_minutes_after_the_close',flow(ref,repaired=[1],when=datetime(2026,12,24,21,19,tzinfo=timezone.utc))==(0,'night_history_settling'))
     check('repaired_night_is_asked_once',flow(ref,repaired=[1])==(1,'waiting_history_eligibility') and flow(ref,repaired=[1],published=[{'id':old['id'],'coverage_verified':True,'source':'x','reference':ref}])==(0,'verified_closed_night_history'))

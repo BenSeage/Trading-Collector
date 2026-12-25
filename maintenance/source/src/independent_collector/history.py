@@ -225,6 +225,9 @@ def stage(root,request_id,payload,meta,calendar_value,max_bytes=268435456,depend
                 if info['RequiresOperatorReview'] and not partial:
                     raise ValueError('night_request_or_quality_mismatch')
                 proof=night_proof(payload,repair,partial=(info,columns) if partial else None)
+                if not partial and not proof['coverage_verified']:
+                    # Published for use, but nothing proves its total. Keep it listed for review.
+                    info.update(RequiresOperatorReview=True,ValidationStatus='PARTIAL')
             else:
                 proof=range_proof(payload,repair)
         except (ValueError,KeyError,TypeError) as error:
@@ -236,7 +239,7 @@ def stage(root,request_id,payload,meta,calendar_value,max_bytes=268435456,depend
                     actual_contract_code=code if ok else None,actual_delivery_month=repair['month'] if ok else None,
                     contract_verified=ok,
                     CoverageScope='closed_night_only' if night else 'bounded_trade_gap_only',LiveArrivalRateEligible=False)
-        if night and ok:info['SourceCompleteness']='VERIFIED_CLOSED_NIGHT'
+        if night and ok:info['SourceCompleteness']='VERIFIED_CLOSED_NIGHT' if proof.get('total_verified',True) else 'CLOSED_NIGHT_TOTAL_UNVERIFIED'
         final=Path(root)/'TMF/actual'/code/day[:4]/day[5:7]/day/request_id
     else:
         final=Path(root)/'TMF/R1'/day[:4]/day[5:7]/day/request_id

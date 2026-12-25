@@ -102,7 +102,7 @@ class GapObserver:
         for row in recent:
             m=json.loads(row['manifest']);p=m['GapRepairPlan'];verified=m.get('GapCoverageProof',{})
             if verified.get('coverage_verified') and verified.get('gap_id')==p['id']:
-                p={**p,'id':p.get('gap_id',p['id']),'coverage_verified':True,'source':{'kind':'verified_history_range','request_id':m['request_id'],
+                p={**p,'id':p.get('gap_id',p['id']),'coverage_verified':True,'total_verified':verified.get('total_verified',True),'answer_volume':verified.get('volume'),'source':{'kind':'verified_history_range','request_id':m['request_id'],
                    'raw_sha256':m['raw_response_sha256'],'files':m['files'],'folder':m['final'],
                    'source_rows':verified['source_rows']}}
                 available.append(p)
@@ -225,7 +225,7 @@ class GapObserver:
             if key:
                 rows[i]=night16.project(item,tails.get(key),attempts.get(key))
                 if rows[i]!=item:seen.add(identity(item))
-        verified={r['night_request_id'] for r in rows if r.get('wait_reason')==night16.VERIFIED}
+        verified={r['night_request_id'] for r in rows if r.get('wait_reason') in night16.USABLE}
         snapshot['candidates']=[c for c in snapshot['candidates'] if c['id'] not in verified]
         with self.state.transaction():
             self.state.db.executemany("""INSERT INTO capture_coverage_index VALUES(?,?,?)

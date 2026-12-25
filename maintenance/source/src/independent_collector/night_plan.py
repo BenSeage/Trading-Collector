@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from .common import aware, digest, file_sha, load
-from .night_proof import LIVE
+from .night_proof import HISTORY_ONLY, LIVE, LIVE_ROWS
 
 POLICY = 'closed_all_day_v1'
 
@@ -32,8 +32,12 @@ def validate_plan(plan, calendar):
             getattr(calendar, 'uncertain_after', None) and aware(end)>=calendar.uncertain_after):
         raise ValueError('night_calendar_mismatch')
     proof = plan['reference']
-    if proof.get('basis')==LIVE:
-        if (proof['close_observed'] is not True or type(proof['volume']) is not int or proof['volume']<1
+    if proof.get('basis')==HISTORY_ONLY:
+        if proof!=dict(basis=HISTORY_ONLY, volume=0, close_observed=False, spans=[]):
+            raise ValueError('night_live_reference_incomplete')
+        return
+    if proof.get('basis') in (LIVE, LIVE_ROWS):
+        if (proof['close_observed'] is not (proof['basis']==LIVE) or type(proof['volume']) is not int or proof['volume']<1
                 or not 0<len(proof['spans'])<=32 or max(v['total'] for v in proof['spans'])!=proof['volume']):
             raise ValueError('night_live_reference_incomplete')
         return
@@ -101,6 +105,7 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
     for row in rows:
         s = row['scope']
         ref = row.pop('live_night',None)
+        unread = row.pop('live_unread',False)
         if (s['product'],s['session'],s['channel']) != ('TMF','night','Tick') or now<=aware(s['end']):
             continue
         key = identity(s)
@@ -115,11 +120,13 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
         served = next((p for p in published if p['id']==key and p.get('coverage_verified')
                        and published_source_valid(cfg, p['source'])), None)
         if served:
-            if last>served['reference']['volume']:
+            certain=served.get('total_verified',True)
+            if last>(served['reference']['volume'] if certain else served['answer_volume']):
                 row['wait_reason']='night_capture_conflict'
                 continue
             row['repaired'].extend(dict(g, verified_source=served['source']) for g in row['gaps'])
-            row.update(gaps=[], verified_night=served['source'], wait_reason='verified_closed_night_history',
+            row.update(gaps=[], verified_night=served["source"],
+                       wait_reason='verified_closed_night_history' if certain else 'night_history_total_unverified',
                        confirmed=served['reference'].get('empty_minutes',[]))
             continue
         if audited:
@@ -132,8 +139,11 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
                 row['wait_reason']='night_calendar_mismatch'
                 continue
         try:
-            if not ref or not ref['close_observed']:
-                row['wait_reason']='night_close_not_observed' if ref else 'night_live_totals_missing'
+            if not ref:
+                row['wait_reason']='night_live_totals_missing'
+                continue
+            if not ref['close_observed'] and unread:
+                row['wait_reason']='night_live_source_unread'
                 continue
             if now<aware(s['end'])+timedelta(minutes=20):
                 row['wait_reason']='night_history_settling'
@@ -146,7 +156,7 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
             reviews.append(dict(scope=s, reason=str(exc)[:160]))
             continue
         # Trading Engine accepts only a whole-night response, so a night repaired by range still needs one.
-        if last==ref['volume'] and not row['gaps'] and not row['repaired'] and not row['warnings'] and s!=seed:
+        if ref['close_observed'] and last==ref['volume'] and not row['gaps'] and not row['repaired'] and not row['warnings'] and s!=seed:
             row['wait_reason']='no_detected_volume_gap'
             continue
         row['night_reference']=ref

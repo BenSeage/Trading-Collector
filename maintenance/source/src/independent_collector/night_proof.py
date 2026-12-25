@@ -11,6 +11,10 @@ _NS = 10**9
 _TPE = timezone(timedelta(hours=8))
 _EPOCH = datetime(1970, 1, 1, tzinfo=_TPE)  # Shioaji's naive Taipei time axis
 LIVE = 'SHIOAJI_LIVE_TOTALS_V1'
+# Accepted for use, never as proof that the night is complete. Nobody saw the closing total.
+LIVE_ROWS = 'SHIOAJI_LIVE_ROWS_V1'  # part of the night was received live
+HISTORY_ONLY = 'SHIOAJI_HISTORY_ONLY_V1'  # none of it was
+UNVERIFIED = 'night_total_unverified'
 
 
 def _bounds(scope):
@@ -81,7 +85,8 @@ def _summary(rows, scope, start, end, *, expected=None, minute_rows=None):
     if not bars:
         raise ValueError('night_no_outright_reference')
     occupied = [m - start//60 for m in bars]
-    live = (expected or {}).get('basis') == LIVE
+    basis = (expected or {}).get('basis')
+    live = basis in (LIVE, LIVE_ROWS, HISTORY_ONLY)
     if live:
         # The exact running totals already leave no lots for an unobserved minute.
         missing = sorted(set(range(slots)).difference(occupied))
@@ -90,7 +95,9 @@ def _summary(rows, scope, start, end, *, expected=None, minute_rows=None):
     digest.update(json.dumps(bars, separators=(',', ':')).encode('ascii'))
     result = dict(digest=digest.hexdigest(), volume=volume, minutes=len(bars), groups=groups,
                   last_trade=(_EPOCH + timedelta(seconds=last)).isoformat())
-    if missing:
+    if missing and basis in (LIVE_ROWS, HISTORY_ONLY):
+        result.update(minutes_without_trades=missing, minute_slots=slots)
+    elif missing:
         # Keep dense v1 receipts byte-compatible. Bind the complete sparse
         # scope rather than silently treating unobserved minutes as filled.
         result.update(empty_minutes=missing, minute_slots=slots, basis=LIVE if live else 'TAIFEX_OUTRIGHT_V1')
@@ -134,7 +141,8 @@ def live_reference(scope, sources, breaks):
         b['run'] == anchor['run'] and at(b['from']) < closed and at(b['to']) > _EPOCH + timedelta(seconds=last[0]//_NS)
         for b in breaks))
     spans.sort(key=lambda v: (v['before'], v['total'], v['run']))
-    return dict(basis=LIVE, volume=last[4], close_observed=observed, spans=spans)
+    # Without the close, the last total is only a lower bound of the night.
+    return dict(basis=LIVE if observed else LIVE_ROWS, volume=last[4], close_observed=observed, spans=spans)
 
 
 def _rows_sha(rows):
@@ -145,17 +153,19 @@ def _rows_sha(rows):
 
 
 def _match_live(rows, reference):
-    """Exact lots for the whole night, and exact rows wherever the live feed was captured."""
+    """Exact rows wherever the live feed was captured, each at its running total.
+    Returns how many rows lie within the last live total. That must be all of them if the close was observed."""
     at, total = {0: 0}, 0
     for i, row in enumerate(rows, 1):
         total += row[2]
         at[total] = i
-    if total != reference['volume']:
+    if total != reference['volume'] and (reference['basis'] == LIVE or total < reference['volume']):
         raise ValueError('night_live_volume_mismatch')
     for span in reference['spans']:
         i, j = at.get(span['before']), at.get(span['total'])
         if i is None or j is None or j - i != span['rows'] or _rows_sha(rows[i:j]) != span['sha256']:
             raise ValueError('night_live_rows_mismatch')
+    return at[reference['volume']]
 
 
 def night_proof(payload: dict, plan: dict, *, partial=None) -> dict:
@@ -200,23 +210,35 @@ def night_proof(payload: dict, plan: dict, *, partial=None) -> dict:
     if not isinstance(official, dict):
         raise ValueError('night_reference_missing')
     result = _summary(trades(), plan, start, end, expected=official)
-    if official.get('basis') == LIVE:
+    basis = official.get('basis')
+    uncertain = basis in (LIVE_ROWS, HISTORY_ONLY)
+    if basis == LIVE or uncertain:
         kinds = payload['tick_type']
-        _match_live([(ts[i], int(prices[i]), amounts[i], kinds[i]) for i in range(first, stop)], official)
-        result.update(basis=LIVE, reference_sha256=digest(official))
+        known = _match_live([(ts[i], int(prices[i]), amounts[i], kinds[i]) for i in range(first, stop)], official)
+        result.update(basis=basis, reference_sha256=digest(official))
+        if uncertain:
+            result.update(total_verified=False, minute_ohlcv_verified=False, ordered_groups_verified=False,
+                          live_total=official['volume'], unverified_rows=stop-first-known,
+                          unverified_lots=result['volume']-official['volume'],
+                          verified_until=(_EPOCH + timedelta(microseconds=ts[first+known-1]//1000)).isoformat(timespec='milliseconds') if known else None)
     elif any(official.get(k) != v for k, v in result.items()):
         raise ValueError('night_official_mismatch')
     if not plan.get('id'):
         raise ValueError('night_gap_id')
-    if partial is not None:
+    if partial is not None or uncertain:
         last = bisect_left(ts, (end - 60)*_NS, first, stop)
         px = prices[last:stop]
-        several = dict(tail_rows=tails, tail_total_lots=total) if tails > 1 else {}
-        return dict(coverage_verified=False, reason='night_post_session_verified',
-                    gap_id=plan['id'], source_rows=[first, stop], policy_sha256=POLICY_SHA,
-                    tail_row=tail, tail_ns=ts[tail], tail_offset_ns=ts[tail]-end*_NS,
-                    tail_price=int(prices[tail]), tail_lots=amounts[tail], source_session_label=None, **several,
-                    last_ohlcv=[int(px[0]), int(max(px)), int(min(px)), int(px[-1]), sum(amounts[last:stop])],
-                    post_session_only=True, minute_ohlcv_verified=True, ordered_groups_verified=True,
-                    exact_month_verified=True, native_tick_repair_eligible=False, **result)
+        result['last_ohlcv'] = [int(px[0]), int(max(px)), int(min(px)), int(px[-1]), sum(amounts[last:stop])] if px else None
+    if partial is not None or basis == HISTORY_ONLY:
+        proof = dict(coverage_verified=False, reason=UNVERIFIED if basis == HISTORY_ONLY else 'night_post_session_verified',
+                     gap_id=plan['id'], source_rows=[first, stop],
+                     post_session_only=True, minute_ohlcv_verified=True, ordered_groups_verified=True,
+                     exact_month_verified=True, native_tick_repair_eligible=False)
+        if partial is not None:
+            proof.update(policy_sha256=POLICY_SHA, tail_row=tail, tail_ns=ts[tail], tail_offset_ns=ts[tail]-end*_NS,
+                         tail_price=int(prices[tail]), tail_lots=amounts[tail], source_session_label=None)
+        if partial is None or tails > 1:
+            proof.update(tail_rows=tails if partial is not None else 0, tail_total_lots=total if partial is not None else 0)
+        return {**proof, **result}
+    # With LIVE_ROWS this covers the part received live and its gaps. total_verified says the rest is not.
     return dict(coverage_verified=True, gap_id=plan['id'], source_rows=[first, stop], **result)

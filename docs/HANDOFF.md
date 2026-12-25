@@ -1,5 +1,7 @@
 # Collector 交接快照
 
+**2026-12-25 12:40，Asia/Taipei。r072 已改版並離線重建，未部署。現役仍為 r071。** 依 [D23](DECISIONS.md)，收盤時沒有即時收件的夜盤也下載，標示總口數未核對。Source `d399738b917e1b3c543631539515323196c810aed7c5f88dca53ea60050d61cc`，SOURCE_MANIFEST `9d4877a1523c72333e80af44049770c1bd9442790da79b296c4ea99540bff9ff`，Dashboard Build `6be430c8acc0fa62b0a2960826b9f0d04ca22153be895fcc2686c30dce9b7278`，Retention Policy `24f87a5cd558e6ef6efea070610533e7062755a478c57e1d353b5386323e0a43`，槽收據 `60f7aa79232332862e393f3b8157fdb412bd964c8d794e3127e400c04cc410d4`。以 r072 槽重跑：rows72 41、tail72 40、day72 25、cal71 4、tick70 13、gap69 16、fix65 29、night66 30、archive68 31、UI 40 項通過，real_days 通過，切換演練 12 種情境 148 項通過，現役前後相同。舊版 Source `fe139bd5…` 作廢，槽改名為 `slots/r072a` 與 `slots/pre72a` 保留。沒有啟停、登入、下載或改排程，沒有核准部署。r073 須改以此版為基礎。編輯前 HEAD 與上游為 `416dea68d85944aeddf2925b538def3879ba2aa915f593d41c3eed2885b8d912`。**下一個安全動作**：等協調者通知新版 Trading Engine 已安裝並讀回，再請使用者核准部署 r072。
+
 **2026-12-25 08:50，Asia/Taipei。現役為 IMDC-001-r071，運行中且已連線。r072 已離線建置，未部署。** 使用者 07:49 核准直接更換，07:50 核對 Windows 密碼，07:51 停止 r070、安裝、四項 Windows 工作改指 r071 並啟動，登入一次。Run `IMDC_R071_20261224T235104Z_6654d6c2`，PID 39652，Source `b292a9e3911dc91a06e1cc768aa828a3bd9922a44cedbd6fb7d1d1a9516ea09c`，核准已用畢，備份與收據在 `maintenance/records/switch71_20261225_001/run`。盤曆讀回 `ACTIVE_REVIEWED`。舊檔封存已恢復，r063、r066、r067、r068、r069、r070 均完成，只剩不在重做名單的 r044。
 
 **12/24 夜盤**：AllDay request `ea7bb835105c42a3b73de6445a977121` 已取回並保存，帳本狀態維持 `FAILED` 與待審，不重查、不改寫。Trading Engine 於 08:16 自行修正，08:17 發布該盤（由另一討論串唯讀確認）。

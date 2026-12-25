@@ -5,10 +5,11 @@ from .boundary import POLICY, POLICY_SHA
 from .common import digest
 from .gap_coverage import cached_hash, published_source_valid
 from .night_plan import validate_plan
-from .night_proof import LIVE
+from .night_proof import HISTORY_ONLY, LIVE, LIVE_ROWS, UNVERIFIED
 from .night_receipts import REPLAY
 
 VERIFIED = 'night_post_session_verified'
+USABLE = (VERIFIED, UNVERIFIED)  # as shown for a night. The second one has no proven total.
 
 
 def read_ledger(db, *, request_id=None):
@@ -40,11 +41,14 @@ def verified_source(cfg, calendar, row):
         proof = pin['proof']
     else:
         proof=m['GapCoverageProof']
-        if proof.get('reason') != VERIFIED:return None
+        if proof.get('reason') not in USABLE:return None
     plan = m['GapRepairPlan']
     validate_plan(plan, calendar)
     # A pinned night may be judged by the live feed although it was requested before r072.
     key, ref = plan['id'], (pin or {}).get('reference') or plan['reference']
+    certain = ref.get('basis') not in (LIVE_ROWS, HISTORY_ONLY)
+    tails = proof.get('tail_rows',1)
+    reasons = ['session_coverage_partial'] if tails else []
     if (row['gap_id'] != key or json.loads(row['plan']) != plan or row['day'] != plan['day']
             or row['response_at'] != m['fetched_at'] or row['work_key'] != 'range:'+key
             or (m['request_id'], m['requested_contract'], m['requested_date'], m['requested_query_type'],
@@ -53,22 +57,24 @@ def verified_source(cfg, calendar, row):
             or (item['status'], item['scope'], item['request_id'], item['day'], item['contract'],
                 item['manifest_sha256'], item['raw_sha256'], item['reasons']) !=
                ('PENDING_REVIEW','request',rid,plan['day'],plan['contract'],manifest,
-                m['raw_response_sha256'],['session_coverage_partial'])):
+                m['raw_response_sha256'],reasons)):
         raise ValueError('night_tail_ledger_changed')
     live = ref.get('basis')==LIVE
     evidence = ((proof['volume'],proof.get('reference_sha256'))!=(ref['volume'],digest(ref)) if live else
+                (proof['total_verified'],proof['live_total'],proof['volume']-proof['unverified_lots'],proof['basis'],proof['reference_sha256'])!=
+                (False,ref['volume'],ref['volume'],ref['basis'],digest(ref)) if not certain else
                 any(proof.get(k)!=v for k,v in ref.items() if k!='zip_sha256'))
     check = m['RoundTripVerification']
-    tails = proof.get('tail_rows',1)
     if (not (m['FullEightFieldsAcquired'] and check['Verified'] and check['AllParquetColumnsRowsEqual']
              and check['RawDecodedBytesSHAEqual'] and check['Rows']==m['RowCount'])
-            or m['ReviewReasons']!=['session_coverage_partial'] or m['UnassignedRows']!=tails
-            or proof['gap_id']!=key or proof['policy_sha256']!=POLICY_SHA
-            or not 0 < proof['tail_offset_ns'] <= POLICY['MaxOffsetNs']
-            or proof['source_rows']!=[0,proof['tail_row']+1] or proof['tail_row']>=m['RowCount']
+            or m['ReviewReasons']!=reasons or m['UnassignedRows']!=tails or not tails and ref.get('basis')!=HISTORY_ONLY
+            or proof['gap_id']!=key or proof['reason']!=(UNVERIFIED if ref.get('basis')==HISTORY_ONLY else VERIFIED)
+            or tails and (proof['policy_sha256']!=POLICY_SHA or not 0 < proof['tail_offset_ns'] <= POLICY['MaxOffsetNs']
+                          or proof['source_rows']!=[0,proof['tail_row']+1])
+            or not 0 <= proof['source_rows'][0] < proof['source_rows'][1] <= m['RowCount']
             or proof['coverage_verified'] or proof['native_tick_repair_eligible']
-            or not (proof['minute_ohlcv_verified'] and proof['ordered_groups_verified'] and
-                    proof['exact_month_verified'] and proof['post_session_only'])
+            or (proof['minute_ohlcv_verified'],proof['ordered_groups_verified'])!=(certain,certain)
+            or not (proof['exact_month_verified'] and proof['post_session_only'])
             or evidence):
         raise ValueError('night_tail_evidence_changed')
     if not published_source_valid(cfg,dict(folder=m['final'],files=m['files'])):
@@ -89,18 +95,19 @@ def project(record, source, attempt):
     # Never change the live spans, gaps, unassigned rows or native completeness.
     sources=[s for s in record['sources'] if s.get('kind')!='night_ohlcv_review']
     wait=record['wait_reason']
-    if wait==VERIFIED:
+    current=record.get('night_reference',(source or {}).get('reference'))
+    if wait in USABLE:
         wait='gap_coverage_review_required'
     if (source and source['scope']==record['scope'] and source['gap_id']==record.get('night_request_id')
             and attempt and attempt['request_id']==source['request_id'] and attempt['state']=='FAILED'
             and attempt['reason']=='gap_coverage_review_required'
             and record.get('source_bound',True) and not record.get('verified_night')
             and wait in ('waiting_history_eligibility','night_already_attempted','gap_coverage_review_required')
-            and record.get('night_reference',source['reference'])['volume']==source['volume']
+            and (current['volume']==source['volume'] or current['volume']<source['volume'] and not current.get('close_observed',True))
             and 'overlap_conflict' not in record['warnings']
             and all(span['last_total']<=source['volume'] for span in record['coverage'])):
         sources.insert(0,source)
-        wait=VERIFIED
+        wait=VERIFIED if source.get('total_verified',True) else UNVERIFIED
     return dict(record,sources=sources,wait_reason=wait)
 
 
@@ -121,7 +128,7 @@ def read_minutes(cfg, calendar, day, rid):
     if not source or not saved:raise ValueError('night_not_qualified')
     record=json.loads(saved['record'])
     if (record.get('night_request_id')!=source['gap_id'] or record['scope']!=source['scope']
-            or record['wait_reason']!=VERIFIED or source not in record['sources']):
+            or record['wait_reason'] not in USABLE or source not in record['sources']):
         raise ValueError('night_index_binding_changed')
     m=json.loads(match['manifest'])
     first,stop=source['source_rows']
@@ -136,6 +143,7 @@ def read_minutes(cfg, calendar, day, rid):
     if proof['digest']!=source['digest']:raise ValueError('night_minute_digest_changed')
     return dict(scope=source['scope'],request_id=rid,decision_sha256=source['decision_sha256'],
                 manifest_sha256=source['manifest_sha256'],timezone='Asia/Taipei',label='START',
+                total_verified=source.get('total_verified',True),verified_until=source.get('verified_until'),
                 non_additive=True,post_session_only=True,native_gap_repair=False,eligible_live=False,
                 full_day='NOT_PROVEN',source_completeness=source['completeness'],
                 columns=['start','open','high','low','close','volume'],minutes=minutes)
@@ -151,8 +159,13 @@ def review_projection(post, items, counts):
         current=item['current']
         if (proof and proof['manifest_sha256']==item['manifest_sha256'] and
                 proof['review_sha256']==digest({k:v for k,v in item.items() if k!='current'})):
-            totals['night_post_session']+=1
             cur=dict(current,post_session=proof)
+            if proof.get('total_verified') is False:
+                # Usable, still unreviewed. It never counts as a verified night.
+                cur.update(label='已下載整夜逐筆，總口數未核對')
+                result.append(dict(item,current=cur))
+                continue
+            totals['night_post_session']+=1
             if current['status']=='UNREVIEWED':
                 cur.update(status='NIGHT_POST_SESSION',label='原月夜盤事後核驗通過',
                            mapped_day=proof['scope']['day'],readable='夜盤分鐘與有序秒級價量',

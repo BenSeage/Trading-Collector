@@ -1,7 +1,7 @@
 """Bounded, SDK-free evidence for Collector-owned capture gaps."""
 from collections import defaultdict
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import islice
 from pathlib import Path
 import hashlib
@@ -14,7 +14,7 @@ from .relocation import capture_path,binding_matches
 from .common import Calendar, TPE, aware, canonical, digest, file_sha, load, stamp
 from .boundary import POLICY as HCB
 from .history_schema import wall_ns
-from .night_proof import live_reference
+from .night_proof import HISTORY_ONLY, live_reference
 
 POLICY = 'IMDC_CAPTURE_COVERAGE_v1'
 CLOCK_TICK = 10**9
@@ -39,6 +39,26 @@ def session_scope(calendar, now):
     ended = [r for r in calendar.sessions if r['finish'] <= now and r is not market]
     target = [market, *reversed(ended[-2:])] if market else list(reversed(ended[-3:]))
     return [r for r in target if r]
+
+
+def front_month(calendar, session):
+    """The TMF month traded in a session: the first one that has not expired when it begins."""
+    return next((month for s in calendar.sessions if s['begin']>=session['begin'] for month in s.get('end_by_contract_month',())),None)
+
+
+def fully_read(sessions, runs, examined, unread):
+    """Nights for which every Collector run that may have listened was read in this scan."""
+    import re
+    began=sorted((datetime.strptime(m[1],'%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc),run)
+                 for run in runs if (m:=re.search(r'_([0-9]{8}T[0-9]{6}Z)_',run)))
+    result=[]
+    for index,session in enumerate(sessions):
+        # One run ends before the next begins. The oldest listed run must reach back before the night.
+        if (session['kind']=='night' and index not in unread and len(began)==len(runs) and began and began[0][0]<=session['begin']
+                and all(run in examined for i,(start,run) in enumerate(began)
+                        if start<=session['finish'] and (i+1==len(began) or began[i+1][0]>=session['begin']))):
+            result.append(index)
+    return result
 
 
 def cue(session, product, code, month, channel):
@@ -384,7 +404,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
         return {'policy':POLICY,'observed_at':stamp(),'state':'CALENDAR_UNKNOWN','rows':[],'candidates':[]}
     root=Path(cfg['live_storage_root']).resolve();archive=Path(cfg['archive_root']).resolve()
     active=Path(active_path).resolve()
-    sources=defaultdict(list);breaks=[];budget=[MAX_SCAN_TICKS];listening=defaultdict(list);heard=defaultdict(set)
+    sources=defaultdict(list);breaks=[];budget=[MAX_SCAN_TICKS];listening=defaultdict(list);heard=defaultdict(set);examined=set();unread=set()
     scope_start=min(s['begin'] for s in sessions)
     choices=[active]
     for candidate in recent[:12]:
@@ -400,7 +420,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
         try:
             if path!=active and path.with_name('collector_closure.json').is_file():
                 ended=load(path.with_name('collector_closure.json'),262144)['ClosedAt']
-                if aware(ended)<scope_start:continue
+                if aware(ended)<scope_start:examined.add(path.parent.name);continue
             if not path.is_relative_to(root):continue
             original_path=path
             closure=_archive(path,archive) if path!=active and path.is_file() else None
@@ -410,7 +430,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                     reviews.append({'source':path.parent.name,'reason':'source_copy_unavailable'});continue
                 verified=load(folder/'manifest.json',262144)
                 closure=sealed_archive(verified,original_path)
-                if aware(closure['ClosedAt'])<scope_start:continue
+                if aware(closure['ClosedAt'])<scope_start:examined.add(path.parent.name);continue
                 restored_count+=1
                 scratch_root=Path(cfg['historical_storage_root']).resolve()
                 if scratch_root.drive and scratch_root.drive.casefold()==original_path.drive.casefold():
@@ -431,7 +451,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                 if scratch:anchor['path']=str(archive/original_path.parent.name/'capture.sqlite3.zst')
                 if closure and closure.get('ArchiveTip') and closure['ArchiveTip']!=anchor['tip']:
                     raise ValueError('sealed_capture_tip_changed')
-                if aware(anchor['opened'])>max(s['finish'] for s in sessions):continue
+                if aware(anchor['opened'])>max(s['finish'] for s in sessions):examined.add(anchor['run']);continue
                 connection_events=read_query(db,f"""SELECT {ROWS} FROM events INDEXED BY partition_events
                     WHERE trading_date IS NULL AND contract IS NULL AND kind='Connection' AND id<=?
                     ORDER BY id LIMIT 257""",(anchor['rowid'],))
@@ -445,9 +465,10 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                         pending=None
                 if pending:breaks.append({'from':pending,'to':anchor['closed'] or now.isoformat(),'reason':'SDK_disconnect','run':anchor['run']})
                 if len(connection_events)>256:reviews.append({'source':anchor['run'],'reason':'connection_record_limit'})
-                names=[]
+                names=[];opened_in=[]
                 for index,session in enumerate(sessions):
                     if session['finish']<aware(anchor['opened']) or anchor['closed'] and session['begin']>aware(anchor['closed']):continue
+                    opened_in.append(index)
                     for code,info in stamped:
                         product=info.get('Product');month=info.get('ContractMonth')
                         if product not in ('TMF','TX','MTX') or not month or code.endswith(('R1','R2')):continue
@@ -469,6 +490,8 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                 if again!=[(anchor['run'],anchor['sequence'],anchor['tip'])]:
                     for name in sources:sources[name]=[s for s in sources[name] if s['anchor']['run']!=anchor['run']]
                     raise ValueError('capture_prefix_lost')
+                examined.add(anchor['run'])
+                unread.update(index for index in opened_in if 'TMF' not in heard[index,anchor['run']])
                 for index,session in enumerate(sessions):
                     if (session['kind']=='day' and session['finish']<=now and aware(anchor['opened'])<=session['begin']
                             and (not anchor['closed'] or aware(anchor['closed'])>=session['finish'])
@@ -487,6 +510,17 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                 if index>0:continue
                 target=cue(session,info['Product'],code,info['ContractMonth'],kind)
                 if target:rows.setdefault((index,target['product'],code,target['month'],kind),target)
+    unheard={}
+    complete=fully_read(sessions,[capture_path(p).parent.name for p in dict.fromkeys(choices)],examined,unread)
+    for index in complete:
+        session=sessions[index];month=front_month(calendar,session)
+        if (session['finish']>now or not month or 'Tick' not in cfg['live_channels']
+                or any(found for name,found in sources.items() if name[0]==index and name[1]=='TMF' and name[4]=='Tick')):continue
+        code='TMF'+'ABCDEFGHIJKL'[int(month[4:])-1]+month[3]
+        target=cue(session,'TMF',code,month,'Tick')
+        if target:
+            name=(index,'TMF',code,month,'Tick');rows.setdefault(name,target)
+            unheard[name]=dict(basis=HISTORY_ONLY,volume=0,close_observed=False,spans=[])
     output=[];candidates=[]
     for name,scope in sorted(rows.items()):
         if check_writer:check_writer()
@@ -556,7 +590,9 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                                    else 'waiting_off_market_or_quota') if requests_for(item,item['priority'])
                              else 'needs_qualified_anchors' if gaps or uncertain else 'no_detected_volume_gap')
         if (scope['product'],scope['session'],scope['channel'])==('TMF','night','Tick') and 'overlap_conflict' not in uncertain:
-            item['live_night']=live_reference(scope,found,breaks)
+            item['live_night']=unheard.get(name) or live_reference(scope,found,breaks)
+            # A night is asked once. Do not spend it on a weaker reference while a run is still unread.
+            item['live_unread']=name[0] not in complete
         output.append(item)
         candidates.extend(requests_for(item,item['priority']))
     days=[]

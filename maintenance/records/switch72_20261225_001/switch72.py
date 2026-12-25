@@ -30,7 +30,7 @@ CONFIG_CHANGES = {'auto_start_policy_path', 'long_term_policy_path', 'night_repa
 PRODUCT_CHANGES = {'DASHBOARD_BUILD.json', 'LONG_TERM_OPERATION_POLICY.json', 'RETENTION_POLICY.json', 'SOURCE_MANIFEST.json',
                    'operations/LONG_TERM_CONFIG.TEMPLATE.json', 'policies/AUTO_START_POLICY.json',
                    'src/independent_collector/__init__.py', 'windows/collector-current.json',
-                   *('src/independent_collector/' + n for n in ('calendar_manager.py', 'dashboard_projection.py', 'gap_coverage.py', 'night16.py', 'night_plan.py', 'night_proof.py', 'night_receipts.py', 'service.py'))}
+                   *('src/independent_collector/' + n for n in ('calendar_manager.py', 'dashboard_projection.py', 'gap_coverage.py', 'gap_worker.py', 'history.py', 'night16.py', 'night_plan.py', 'night_proof.py', 'night_receipts.py', 'service.py'))}
 
 
 def no_sdk(event, args):

@@ -64,6 +64,7 @@ function qualificationText(r: Data, hold?: Data) {
  if (hold && hold.reference === r.id) return '全域待審 · ' + reasonText(hold.reason);
  if (r.current) {
     const c = r.current;
+    if (c.post_session?.total_verified === false) return '已下載整夜逐筆 · ' + num(c.post_session.volume) + ' 口 · 總口數未核對';
     if (c.post_session) return '原月夜盤事後核驗通過 · ' + num(c.post_session.minutes) + ' 分鐘 · ' + num(c.post_session.volume) + ' 口 · 逐筆缺口待證';
     const scopes = c.scopes.map((v: Data) => [labelText(v.session), monthLabel(v), nativeReference(v),
         v.native_tick ? 'Native Tick 補洞合格' : 'Native Tick 補洞未達准入',
@@ -457,7 +458,7 @@ function LocalEvidence({ item }: { item: Data }) {
 }
 
 const nightWait: Record<string,string> = {
-    PENDING_INDEX:'等待缺口索引', night_plan_unverified:'查詢條件未通過核對', night_live_totals_missing:'沒有即時收件可核對', night_close_not_observed:'收盤時未在收件，尾段無法核對', night_history_settling:'收盤後等 20 分鐘再查',
+    PENDING_INDEX:'等待缺口索引', night_plan_unverified:'查詢條件未通過核對', night_live_totals_missing:'沒有即時收件可核對', night_live_source_unread:'有即時收件檔尚未讀完，暫不查詢', night_history_total_unverified:'原月夜盤已發布，總口數未核對', night_total_unverified:'已下載整夜逐筆，總口數未核對', night_history_settling:'收盤後等 20 分鐘再查',
     night_source_binding_changed:'原發布綁定已變更', night_already_attempted:'已有派送紀錄，禁止重送',
     night_calendar_mismatch:'盤曆不符', waiting_history_eligibility:'待時段、預算及合約資格',
     night_post_session_verified:'限事後分鐘與秒級價量', verified_closed_night_history:'原月夜盤已發布', gap_coverage_review_required:'補查結果待核對'
@@ -509,11 +510,14 @@ function DateDetail({ day, select }: {
 }
 
 function NightProof({ proof }: { proof: Data }) {
+    const open = proof.total_verified === false;
     return <div className="night-proof">
-        <strong>原月夜盤事後核驗通過</strong>
+        <strong>{open ? '已下載整夜逐筆，總口數未核對' : '原月夜盤事後核驗通過'}</strong>
+        {open && <div>{proof.live_total ? `即時收件核對到 ${String(proof.verified_until).slice(5, 19).replace('T', ' ')}，共 ${num(proof.live_total)} 口。其後 ${num(proof.unverified_rows)} 筆 ${num(proof.unverified_lots)} 口沒有即時收件可核對。`
+            : '整晚沒有即時收件，全部資料都未核對。'}</div>}
         <div>{num(proof.minutes)} 分鐘 · {num(proof.volume)} 口 · {num(proof.groups)} 組有序秒級價量</div>
-        <div>尾列 #{proof.tail_row}{proof.tail_rows > 1 ? `（共 ${num(proof.tail_rows)} 筆 ${num(proof.tail_total_lots)} 口，以下為最後一筆）` : ''} · +{proof.tail_offset_ns / 1e6} ms · {num(proof.tail_price)} × {num(proof.tail_lots)} 口</div>
-        <div>末棒開高低收量 {proof.last_ohlcv.map((n: number) => num(n)).join(' / ')}</div>
+        {proof.tail_rows > 0 && <div>尾列 #{proof.tail_row}{proof.tail_rows > 1 ? `（共 ${num(proof.tail_rows)} 筆 ${num(proof.tail_total_lots)} 口，以下為最後一筆）` : ''} · +{proof.tail_offset_ns / 1e6} ms · {num(proof.tail_price)} × {num(proof.tail_lots)} 口</div>}
+        {proof.last_ohlcv && <div>末棒開高低收量 {proof.last_ohlcv.map((n: number) => num(n)).join(' / ')}</div>}
         <small>原列仍未歸盤。限事後分鐘與秒級價量，逐筆完整性、即時收件與五檔未補證。</small>
         {proof.scope && <a href={'/api/history/minutes/'+proof.scope.day+'?session=night&view=night-close'} target="_blank" rel="noreferrer">讀取事後分鐘</a>}
         <details><summary>核驗依據</summary><div>{proof.request_id}</div><div>{proof.decision_sha256}</div></details>
@@ -542,9 +546,9 @@ function CaptureGaps({ s }: { s: Data }) {
                         <small>{row.post_session ? '原即時收件完整性未證' : row.quality === 'unknown' ? '證據不足' : '已觀測區段，整盤完整性未證'}</small></td>
                     <td>{ranges(row.gaps, p => <>{wall(p.left)} 至 {wall(p.right)} · {num(p.missing_volume)} 口</>)}
                         {ranges(row.interruptions, p => <>{time(p.from)} 至 {time(p.to)} · {reasonText(p.reason)}</>)}</td>
-                    <td>{row.post_session ? (row.post_session.basis ? '永豐即時收件與原月歷史' : '期交所單式成交與原月歷史') : row.observed?.length ? '已提交行情資料' : '尚未找到合格來源'}
+                    <td>{row.post_session ? (row.post_session.total_verified === false && !row.post_session.live_total ? '永豐原月歷史，沒有即時收件' : row.post_session.basis ? '永豐即時收件與原月歷史' : '期交所單式成交與原月歷史') : row.observed?.length ? '已提交行情資料' : '尚未找到合格來源'}
                         {ranges(row.sources, p => <>{p.exact_month_verified ? '已核對原月歷史' : '歷史來源原月未證'}</>)}</td>
-                    <td>{num(row.priority)} · {row.post_session ? '已核對，保留防重送' : (nightWait[row.wait_reason] ?? reasonText(row.wait_reason))}
+                    <td>{num(row.priority)} · {row.post_session ? (row.post_session.total_verified === false ? '已下載，總口數未核對' : '已核對，保留防重送') : (nightWait[row.wait_reason] ?? reasonText(row.wait_reason))}
                         {row.wait_reason === 'waiting_off_market_or_quota' && blocker && <div>{blocker}</div>}</td>
                     <td>{row.post_session && <NightProof proof={row.post_session}/>}
                         {ranges(row.repaired, p => <>已核對 {num(p.missing_volume)} 口</>)}
