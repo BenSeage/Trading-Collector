@@ -1,9 +1,9 @@
 # r073 → r074 切換與退回工具
 
-工作識別 `switch74_20261225_001`。**未執行，核准檔尚未建立。** 使用者 2026-12-25 16:28 已同意部署 r074，條件是支援 r074 的 Trading Engine 先安裝並讀回，且在休市時段執行。範圍：停止並重新啟動一次、登入一次、更新四項 Windows 工作、開始下載 MTX。核准尚未使用。 沿用 [r073 工具](../switch73_20261225_001/README.md) 的步驟，停止、啟動、登入各一次，並更新四項 Windows 工作。內容見 [r074 紀錄](../mtx74_20261225_001/README.md)。
+工作識別 `switch74_20261225_001`。**已於 2026-12-25 17:54 執行完成，核准已用畢。** 使用者 2026-12-25 16:28 同意部署，停止、啟動、登入各一次，四項 Windows 工作已更新。沿用 [r073 工具](../switch73_20261225_001/README.md) 的步驟，停止、啟動、登入各一次，並更新四項 Windows 工作。內容見 [r074 紀錄](../mtx74_20261225_001/README.md)。
 
 - 設定只多開啟 `historical_mtx_enabled`，`historical_products_enabled` 加入 MTX。
-- **部署前提**：認得 r074 的 Trading Engine 已安裝並讀回。現役 Engine `p008-ticks-20261225_002` 只釘選到 r073（`context-sync-night/verify_tail.py` 的 `PRODUCERS`、`SELF_CHECKED`、`SEVERAL`）。讀碼確認，尚未實測：r074 取得的夜盤若因收盤尾列待審，會以 `tail_unaudited_producer` 拒收，該夜盤不發布，績效更新把該盤標為來源衝突但繼續處理其他盤。沒有尾列的夜盤與日盤不受此檢查影響。
+- **部署前提**：認得 r074 的 Trading Engine 已安裝並讀回。2026-12-25 17:38 在本機確認 `p008-flat-20261225_001` 符合。準備時的 Engine `p008-ticks-20261225_002` 只釘選到 r073（`context-sync-night/verify_tail.py` 的 `PRODUCERS`、`SELF_CHECKED`、`SEVERAL`）。讀碼確認，尚未實測：r074 取得的夜盤若因收盤尾列待審，會以 `tail_unaudited_producer` 拒收，該夜盤不發布，績效更新把該盤標為來源衝突但繼續處理其他盤。沒有尾列的夜盤與日盤不受此檢查影響。
 - 須在休市時段執行，結束時間距下次開盤至少 30 分鐘。
 - `make_binding.py` 只讀取現役指標與 Windows 工作，產生 `BINDING.json`。部署前若現役有變，須重做。
 
