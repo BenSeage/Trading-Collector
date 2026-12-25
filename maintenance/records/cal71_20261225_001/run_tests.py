@@ -16,7 +16,7 @@ from independent_collector import VERSION,boot_start,calendar_manager as cm,cale
 from independent_collector.common import atomic,digest
 from independent_collector.calendar_windows import window_status
 NEW=int(VERSION[-3:])>=71
-UTC=timezone.utc;NOW=datetime.now(UTC);YEAR=NOW.astimezone(cm.TPE).year
+UTC=timezone.utc;NOW=datetime.now(UTC);YEAR=NOW.astimezone(timezone(timedelta(hours=8))).year
 results=[]
 def check(name,value,detail=None):
     if not value:raise AssertionError((name,detail))
@@ -81,40 +81,41 @@ def run(tmp,name,*,age=1,answer=None,status=403,held=False,notices=False,adopted
     return types.SimpleNamespace(m=manager,state=state,root=root,calls=calls,held=(root/'update_hold.json').exists(),
         usable=getattr(calendar,'uncertain_after',None) is None,sha=calendar.sha256==sha,market=window_status(calendar,{'historical_pause_before_open':600,'historical_query_timeout_seconds':60},NOW)['market_status'])
 
-with tempfile.TemporaryDirectory(prefix='.tmp-',dir=F) as tmp:
-    first=run(tmp,'agree')
-    if NEW:
-        check('agreement_keeps_the_verified_calendar',first.usable and first.sha and not first.held and first.m.status['state']=='ACTIVE' and first.market in('OPEN','CLOSED'),first.m.status)
-        check('agreement_is_recorded_and_visible',first.m.status['source_retry']['using_second_source'] is True and first.m.status['source_retry']['second_source']['years']==[YEAR+1])
-        check('no_new_calendar_was_adopted','calendar_version_switched' not in first.state.kinds())
-        snap=first.m.snapshot(NOW);check('projection_is_json_and_covered',json.dumps(snap) and snap['currently_covered'])
-        old=run(tmp,'heldbefore',held=True)
-        check('earlier_failure_hold_is_resolved_with_evidence',old.usable and not old.held and 'calendar_update_hold_resolved' in old.state.kinds(),old.m.status)
-        both=run(tmp,'bothyears',answer=lambda v:json.dumps(json.loads(rows(v,YEAR))+json.loads(rows(v,YEAR+1))).encode())
-        check('two_published_years_are_both_compared',both.usable and both.m.status['source_retry']['second_source']['years']==[YEAR,YEAR+1])
-        cases={'missing_holiday':dict(answer=lambda v:rows(v,YEAR+1,drop=f'{YEAR+1}-03-01')),
-               'extra_closure':dict(answer=lambda v:rows(v,YEAR+1,extra=f'{YEAR+1-1911}0615')),
-               'other_year_only':dict(answer=lambda v:rows(v,YEAR+3)),'empty_answer':dict(answer=lambda v:b'[]'),
-               'html_answer':dict(answer=lambda v:b'<html>'),'second_source_down':dict(answer=lambda v:urllib.error.URLError('down')),
-               'last_full_check_too_old':dict(age=31),'last_full_check_in_future':dict(age=-1),'never_fully_checked':dict(adopted=False)}
-        for name,options in cases.items():
-            bad=run(tmp,name,**options)
-            check('hold_when_'+name,not bad.usable and bad.held and bad.market=='UNKNOWN' and bad.m.status['state']=='UPDATE_FAILED_KEEP_LAST_VALID',bad.m.status)
-        other=run(tmp,'status500',status=500)
-        check('other_http_errors_do_not_ask_the_second_source',not other.usable and not other.calls)
-        resolve=calendar_review.resolve
-        calendar_review.resolve=lambda *a:([],['d1'],[])
-        note=run(tmp,'reviewed',notices=True,held=True)
-        check('reviewed_notices_stay_reviewed',note.usable and note.m.status['state']=='ACTIVE_REVIEWED' and not note.held,note.m.status)
-        calendar_review.resolve=lambda cfg,state,notices,now:(notices,[],[])
-        note=run(tmp,'unreviewed',notices=True)
-        check('unreviewed_notice_still_blocks',not note.usable and note.m.status['state']=='REVIEW_REQUIRED',note.m.status)
-        calendar_review.resolve=resolve
-        for url in ('https://openapi.twse.com.tw/v1/news/newsList','https://example.com/'):
-            try:cm.fetch(url)
-            except ValueError as error:check('fetch_refuses_'+url.split('/')[2]+'_'+url.rsplit('/',1)[-1],str(error)=='unapproved_calendar_origin')
-            else:raise AssertionError(url)
-    else:check('old_version_holds_on_403',not first.usable and first.held and first.market=='UNKNOWN')
+if int(VERSION[-3:])<72:  # r072 reads no website. See day72_20261225_001.
+    with tempfile.TemporaryDirectory(prefix='.tmp-',dir=F) as tmp:
+        first=run(tmp,'agree')
+        if NEW:
+            check('agreement_keeps_the_verified_calendar',first.usable and first.sha and not first.held and first.m.status['state']=='ACTIVE' and first.market in('OPEN','CLOSED'),first.m.status)
+            check('agreement_is_recorded_and_visible',first.m.status['source_retry']['using_second_source'] is True and first.m.status['source_retry']['second_source']['years']==[YEAR+1])
+            check('no_new_calendar_was_adopted','calendar_version_switched' not in first.state.kinds())
+            snap=first.m.snapshot(NOW);check('projection_is_json_and_covered',json.dumps(snap) and snap['currently_covered'])
+            old=run(tmp,'heldbefore',held=True)
+            check('earlier_failure_hold_is_resolved_with_evidence',old.usable and not old.held and 'calendar_update_hold_resolved' in old.state.kinds(),old.m.status)
+            both=run(tmp,'bothyears',answer=lambda v:json.dumps(json.loads(rows(v,YEAR))+json.loads(rows(v,YEAR+1))).encode())
+            check('two_published_years_are_both_compared',both.usable and both.m.status['source_retry']['second_source']['years']==[YEAR,YEAR+1])
+            cases={'missing_holiday':dict(answer=lambda v:rows(v,YEAR+1,drop=f'{YEAR+1}-03-01')),
+                   'extra_closure':dict(answer=lambda v:rows(v,YEAR+1,extra=f'{YEAR+1-1911}0615')),
+                   'other_year_only':dict(answer=lambda v:rows(v,YEAR+3)),'empty_answer':dict(answer=lambda v:b'[]'),
+                   'html_answer':dict(answer=lambda v:b'<html>'),'second_source_down':dict(answer=lambda v:urllib.error.URLError('down')),
+                   'last_full_check_too_old':dict(age=31),'last_full_check_in_future':dict(age=-1),'never_fully_checked':dict(adopted=False)}
+            for name,options in cases.items():
+                bad=run(tmp,name,**options)
+                check('hold_when_'+name,not bad.usable and bad.held and bad.market=='UNKNOWN' and bad.m.status['state']=='UPDATE_FAILED_KEEP_LAST_VALID',bad.m.status)
+            other=run(tmp,'status500',status=500)
+            check('other_http_errors_do_not_ask_the_second_source',not other.usable and not other.calls)
+            resolve=calendar_review.resolve
+            calendar_review.resolve=lambda *a:([],['d1'],[])
+            note=run(tmp,'reviewed',notices=True,held=True)
+            check('reviewed_notices_stay_reviewed',note.usable and note.m.status['state']=='ACTIVE_REVIEWED' and not note.held,note.m.status)
+            calendar_review.resolve=lambda cfg,state,notices,now:(notices,[],[])
+            note=run(tmp,'unreviewed',notices=True)
+            check('unreviewed_notice_still_blocks',not note.usable and note.m.status['state']=='REVIEW_REQUIRED',note.m.status)
+            calendar_review.resolve=resolve
+            for url in ('https://openapi.twse.com.tw/v1/news/newsList','https://example.com/'):
+                try:cm.fetch(url)
+                except ValueError as error:check('fetch_refuses_'+url.split('/')[2]+'_'+url.rsplit('/',1)[-1],str(error)=='unapproved_calendar_origin')
+                else:raise AssertionError(url)
+        else:check('old_version_holds_on_403',not first.usable and first.held and first.market=='UNKNOWN')
 
 if int(VERSION[-3:])<72:  # r072 no longer reads the exchange file. See tail72_20261225_001.
     # A closed night: the operator's own download replaces the refused request, with the same checks.

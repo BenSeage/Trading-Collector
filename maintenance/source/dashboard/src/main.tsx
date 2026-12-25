@@ -322,15 +322,14 @@ function LongTermStatus({ s }: { s: Data }) {
 }
 function CalendarPage({ s }: { s: Data }) {
  const c = s.calendar_manager ?? {};
- return <><div className="page-title"><div><span className="eyebrow">盤曆來源</span><h1>官方盤曆與更新</h1><p>每日檢查官方來源；未知及未可靠解析的時段不下載歷史，即時收集正常時仍保存原始事件。</p></div><Badge value={c.state}/></div>
+ return <><div className="page-title"><div><span className="eyebrow">交易日曆</span><h1>交易日曆與開盤確認</h1><p>已保存的日曆只當作預測。當天是否開盤，以永豐的即時成交和整日歷史資料確認，不再連線期交所。</p></div><Badge value={c.state}/></div>
  <Panel title="目前有效盤曆"><Fields rows={[
  ["版本", c.version], ["盤曆 SHA-256", c.calendar_sha256], ["覆蓋起訖", `${time(c.coverage_start)} – ${time(c.coverage_end)}`],
  ["目前具備盤曆資格", truth(c.currently_covered)], ["七日內即將到期", truth(c.expires_within_7days)],
- ["最後檢查", time(c.last_check)], ["最後切換", time(c.last_update)], ["更新中", truth(c.update_inflight)],
- ["更新錯誤", c.error ? reasonText(c.error) : '無已觀測錯誤'], ["官方來源", '臺灣期貨交易所年度行事曆、TMF／TX交易規則、盤後交易規則及公告訂閱來源'],
- ["第二來源", c.source_retry?.using_second_source ? `期交所暫時無法讀取，已用證交所公開資料核對 ${c.source_retry.second_source.years.join('、')} 年休市日` : '未使用'],
+ ["最後切換", time(c.last_update)],
+ ["更新錯誤", c.error ? reasonText(c.error) : '無已觀測錯誤'], ["最近的日盤", (c.days ?? []).map((d: Data) => `${d.day} ${({OPEN: '有開盤', CLOSED: '休市', UNKNOWN: '尚未確認'} as Data)[d.verdict]}`).join('、') || '尚未確認'],
  ["解析版本", c.parser_version ?? unknown], ["未解析公告", c.unresolved_notices?.map((n: Data) => n.title).join(' / ') || '無已觀測未解析公告']
- ]}/><p className="footnote">盤曆更新失敗保留上一版；安全切換不重登入。歷史請求保存實際盤曆 SHA-256；原始事件盤曆版本亦與其雜湊綁定。公告需人工處理時不自動清除保守阻擋。</p></Panel><Panel title="實際官方來源與檔案雜湊"><div className="table-scroll"><table><thead><tr><th>來源</th><th>取得時間</th><th>SHA256</th></tr></thead><tbody>{(c.sources??[]).map((x:Data)=><tr key={x.sha256+x.name}><td><a href={x.url} target="_blank" rel="noreferrer">{sourceText(x.name)}</a></td><td>{time(x.fetched_at)}</td><td><code>{x.sha256}</code></td></tr>)}</tbody></table></div></Panel></>;
+ ]}/><p className="footnote">即時與歷史都沒有成交才判定休市；斷線或查詢失敗時維持尚未確認。安全切換不重登入。歷史請求保存實際盤曆 SHA-256；原始事件盤曆版本亦與其雜湊綁定。公告需人工處理時不自動清除保守阻擋。</p></Panel><Panel title="實際官方來源與檔案雜湊"><div className="table-scroll"><table><thead><tr><th>來源</th><th>取得時間</th><th>SHA256</th></tr></thead><tbody>{(c.sources??[]).map((x:Data)=><tr key={x.sha256+x.name}><td><a href={x.url} target="_blank" rel="noreferrer">{sourceText(x.name)}</a></td><td>{time(x.fetched_at)}</td><td><code>{x.sha256}</code></td></tr>)}</tbody></table></div></Panel></>;
 }
 function LongTermStorage({ s }: { s: Data }) {
  const st=s.storage??{}, x=st.latest??{}, cap=st.long_term_capacity??{}, a=s.archive_status??{}, r=a.retention??{};

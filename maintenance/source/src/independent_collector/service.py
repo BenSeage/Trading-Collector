@@ -809,7 +809,7 @@ def run(cfg,authorization):
                 if calendar_manager and time.monotonic()-last_calendar>=5:
                     last_calendar=time.monotonic()
                     try:
-                        calendar=calendar_manager.poll(state,service,capture=capture,dashboard=dashboard,now=now,live_safe=history_healthy and not stop_requested)
+                        calendar=calendar_manager.poll(state,service,capture=capture,dashboard=dashboard,now=now,live_safe=history_healthy and not stop_requested,snapshot=service.gap_observer.snapshot if service.gap_observer else None)
                         observation_errors.pop('calendar_switch',None)
                     except Exception as error:
                         note_observation('calendar_switch',error)
@@ -1025,7 +1025,6 @@ def run(cfg,authorization):
                             'SDK_session_closed':normal,'no_force_kill':True,'no_replacement_login':True}))
                     pump(phase)
                 observe('archive_close',lambda:archive_maintenance.close(pump=archive_close_progress if supervision else None,note=note_observation))
-            if calendar_manager:observe('calendar_close',calendar_manager.close)
             if dashboard:
                 observe('dashboard_close',dashboard.close)
                 drain_dashboard_diagnostics()

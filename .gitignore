@@ -161,6 +161,11 @@
 !/maintenance/records/tail72_20261225_001/README.md
 !/maintenance/records/tail72_20261225_001/replay.py
 !/maintenance/records/tail72_20261225_001/run_tests.py
+!/maintenance/records/day72_20261225_001/
+/maintenance/records/day72_20261225_001/*
+!/maintenance/records/day72_20261225_001/README.md
+!/maintenance/records/day72_20261225_001/real_days.py
+!/maintenance/records/day72_20261225_001/run_tests.py
 !/maintenance/records/switch72_20261225_001/
 /maintenance/records/switch72_20261225_001/*
 !/maintenance/records/switch72_20261225_001/README.md

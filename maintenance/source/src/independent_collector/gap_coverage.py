@@ -384,7 +384,7 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
         return {'policy':POLICY,'observed_at':stamp(),'state':'CALENDAR_UNKNOWN','rows':[],'candidates':[]}
     root=Path(cfg['live_storage_root']).resolve();archive=Path(cfg['archive_root']).resolve()
     active=Path(active_path).resolve()
-    sources=defaultdict(list);breaks=[];budget=[MAX_SCAN_TICKS]
+    sources=defaultdict(list);breaks=[];budget=[MAX_SCAN_TICKS];listening=defaultdict(list);heard=defaultdict(set)
     scope_start=min(s['begin'] for s in sessions)
     choices=[active]
     for candidate in recent[:12]:
@@ -462,12 +462,17 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                         if check_writer:check_writer()
                         subset=capture_partition(db,target,anchor,deadline,name[4]=='Tick',budget,check_writer=check_writer)
                         if subset:sources[name].append(subset)
+                        if name[4]=='Tick':heard[name[0],anchor['run']].add(name[1])
                     except (sqlite3.Error,OSError,ValueError,KeyError,TimeoutError) as error:
                         reviews.append({'source':anchor['run'],'scope':list(name),'reason':str(error)[:120]})
                 again=read_query(db,'SELECT run_id,seq,event_hash FROM events WHERE id=?',(anchor['rowid'],))
                 if again!=[(anchor['run'],anchor['sequence'],anchor['tip'])]:
                     for name in sources:sources[name]=[s for s in sources[name] if s['anchor']['run']!=anchor['run']]
                     raise ValueError('capture_prefix_lost')
+                for index,session in enumerate(sessions):
+                    if (session['kind']=='day' and session['finish']<=now and aware(anchor['opened'])<=session['begin']
+                            and (not anchor['closed'] or aware(anchor['closed'])>=session['finish'])
+                            and heard[index,anchor['run']]=={'TMF','TX','MTX'}):listening[index].append(anchor['run'])
         except (sqlite3.Error,OSError,ValueError,KeyError,IndexError,TimeoutError) as error:
             reviews.append({'source':path.parent.name,'reason':str(error)[:120]})
         finally:
@@ -554,10 +559,16 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
             item['live_night']=live_reference(scope,found,breaks)
         output.append(item)
         candidates.extend(requests_for(item,item['priority']))
+    days=[]
+    for index,session in enumerate(sessions):
+        if session['kind']!='day' or session['finish']>now:continue
+        cut={b['run'] for b in breaks if aware(b['from'])<session['finish'] and aware(b['to'])>session['begin']}
+        days.append({'day':session['trading_date'],'trades':any(found for name,found in sources.items() if name[0]==index and name[4]=='Tick'),
+                     'silent_runs':[run for run in listening[index] if run not in cut]})
     from .night_plan import closed_nights
     candidates=closed_nights(cfg, calendar, now, output, published, reviews)+candidates
     return {'policy':POLICY,'observed_at':stamp(),'state':'PARTIAL' if reviews else 'ASSESSED','calendar_version':calendar.version,
-            'rows':output,'candidates':candidates,'source_review':reviews[:40],'elapsed_ms':round((time.monotonic()-started)*1000)}
+            'rows':output,'days':days,'candidates':candidates,'source_review':reviews[:40],'elapsed_ms':round((time.monotonic()-started)*1000)}
 
 
 def range_proof(payload, target, *, local=False):

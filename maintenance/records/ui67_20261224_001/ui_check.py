@@ -118,7 +118,7 @@ try:
     press('停止收集器…');check('stop opens dialog only',until("!!document.querySelector('[role=dialog]')") and control().get('action')=='history-resume')
     check('stop needs confirmation',ask(eval="document.querySelector('.dialog .danger').disabled"))
     ask(click='取消');check('cancel leaves no request',until("!document.querySelector('[role=dialog]')") and control().get('action')=='history-resume')
-    for page,word in dict(live='即時資料收集',history='歷史資料管理',usage='API 額度與成本',storage='儲存與資源',calendar='官方盤曆與更新',logs='事件與診斷',system='系統明細').items():
+    for page,word in dict(live='即時資料收集',history='歷史資料管理',usage='API 額度與成本',storage='儲存與資源',calendar='官方盤曆與更新' if sys.argv[1]<'r072' else '交易日曆與開盤確認',logs='事件與診斷',system='系統明細').items():
         ask(eval=f"location.hash='{page}';1");check('page '+page,until(f"document.querySelector('main').innerText.includes('{word}')&&document.querySelector('nav a.active').hash==='#{page}'"))
     check('system page keeps all old panels',ask(eval="['運行政策與恢復','歷史動態資格','券商流量','查詢次數','長期運行','收集狀態','歷史與容量','"+('即時通道接收' if int(NAME[1:4])>=70 else '六通道接收')+"','會期身分'].filter(t=>![...document.querySelectorAll('.panel h2')].some(h=>h.textContent===t))")==[] if ask(eval="location.hash='system';1") and until("document.querySelectorAll('.panel').length>8") else False)
     ask(eval="location.hash='overview';1");until(H1)
