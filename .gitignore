@@ -175,6 +175,12 @@
 /maintenance/records/rows72_20261225_001/*
 !/maintenance/records/rows72_20261225_001/README.md
 !/maintenance/records/rows72_20261225_001/run_tests.py
+!/maintenance/records/trades24_20261225_001/
+/maintenance/records/trades24_20261225_001/*
+!/maintenance/records/trades24_20261225_001/README.md
+!/maintenance/records/trades24_20261225_001/trades_only.py
+!/maintenance/records/trades24_20261225_001/engine_read.py
+!/maintenance/records/trades24_20261225_001/remove.py
 !/maintenance/records/switch72_20261225_001/
 /maintenance/records/switch72_20261225_001/*
 !/maintenance/records/switch72_20261225_001/README.md
