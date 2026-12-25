@@ -1,11 +1,10 @@
 """Closed, original-month nights. Runs inside the Collector's SDK-free gap reader."""
 from datetime import timedelta
-from hashlib import sha256
 from pathlib import Path
 import re
 
-from .common import atomic, aware, digest, file_sha, load
-from .night_proof import reference
+from .common import aware, digest, file_sha, load
+from .night_proof import LIVE
 
 POLICY = 'closed_all_day_v1'
 
@@ -33,6 +32,12 @@ def validate_plan(plan, calendar):
             getattr(calendar, 'uncertain_after', None) and aware(end)>=calendar.uncertain_after):
         raise ValueError('night_calendar_mismatch')
     proof = plan['reference']
+    if proof.get('basis')==LIVE:
+        if (proof['close_observed'] is not True or type(proof['volume']) is not int or proof['volume']<1
+                or not 0<len(proof['spans'])<=32 or max(v['total'] for v in proof['spans'])!=proof['volume']):
+            raise ValueError('night_live_reference_incomplete')
+        return
+    # Nights accepted before r072 keep the evidence they were accepted with.
     empty=proof.get('empty_minutes',[])
     slots=int((aware(end)-session['begin']).total_seconds()//60)
     if (any(not re.fullmatch('[0-9a-f]{64}', proof[k]) for k in ('digest','zip_sha256'))
@@ -68,58 +73,6 @@ def validate_plan(plan, calendar):
             raise ValueError('night_sparse_reference_conflict')
 
 
-def official(cfg, scope, now):
-    """Keep the original ZIP for independent revalidation by the Engine reader."""
-    from .calendar_manager import fetch
-    directory = Path(cfg['metadata_root'])/'night-references'
-    key = identity(scope)
-    receipt = directory/(key+'.json')
-    if receipt.is_file():
-        saved = load(receipt)
-        ref = saved['reference']
-        path = directory/(ref['zip_sha256']+'.zip')
-        if (saved['scope'] != scope or file_sha(path) != ref['zip_sha256'] or
-                ref.get('empty_minutes') and reference(path.read_bytes(),scope)!=ref):
-            raise ValueError('night_cached_publication_changed')
-        return ref
-    name = 'Daily_' + scope['day'].replace('-','_') + '.zip'
-    url = 'https://www.taifex.com.tw/file/taifex/Dailydownload/DailydownloadCSV/' + name
-    # The exchange site can refuse programs. A copy the operator downloaded passes the same checks below.
-    placed = directory/'imports'/name
-    seed = cfg.get('night_repair_seed')
-    if seed and seed['scope']==scope:
-        raw = Path(seed['path']).read_bytes()
-        if sha256(raw).hexdigest()!=seed['sha256']:
-            raise ValueError('night_seed_changed')
-    elif placed.is_file():
-        if placed.stat().st_size>16*1024**2:
-            raise ValueError('night_import_capacity')
-        raw = placed.read_bytes()
-    else:
-        # An official release can lag the close. Bound requests independently
-        # of the SDK, with a persistent receipt for unavailable publications.
-        check = directory/(key+'.attempts.json')
-        attempts = load(check) if check.exists() else []
-        if len(attempts)>=3:
-            raise ValueError('night_publication_needs_review')
-        if now < aware(scope['end']) + timedelta(minutes=20+30*len(attempts)) or (
-                attempts and now < aware(attempts[-1])+timedelta(minutes=30)):
-            return None
-        atomic(check, attempts+[now.isoformat()])
-        raw = fetch(url, timeout=5, limit=16*1024**2)
-    ref = reference(raw, scope)
-    directory.mkdir(parents=True, exist_ok=True)
-    archive = directory/(ref['zip_sha256']+'.zip')
-    if not archive.exists():
-        tmp = archive.with_suffix('.part')
-        tmp.write_bytes(raw)
-        tmp.replace(archive)
-    if file_sha(archive) != ref['zip_sha256']:
-        raise ValueError('night_official_zip_changed')
-    atomic(receipt, dict(scope=scope, reference=ref, source=url, verified_at=now.isoformat()))
-    return ref
-
-
 def closed_nights(cfg, calendar, now, rows, published, reviews):
     """One AllDay request per actual contract and official date, not per gap."""
     from .gap_coverage import published_source_valid
@@ -143,11 +96,11 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
                      completeness='NOT_PROVEN',historical_book_reconstruction=False)
             rows.append(row)
         row.update(audited_night=True,source_request=entry['request'],night_request_id=identity(s),
-                   source_bound=entry['bound'],wait_reason='night_reference_unverified')
+                   source_bound=entry['bound'],wait_reason='night_live_totals_missing')
     candidates = []
-    lookup=False
     for row in rows:
         s = row['scope']
+        ref = row.pop('live_night',None)
         if (s['product'],s['session'],s['channel']) != ('TMF','night','Tick') or now<=aware(s['end']):
             continue
         key = identity(s)
@@ -178,33 +131,19 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
                     s['day'] in calendar.value.get('quarantined_dates',[])):
                 row['wait_reason']='night_calendar_mismatch'
                 continue
-            # At most one additional remote reference lookup per scan. A missing
-            # archive cannot starve a later cached or never-attempted date.
-            directory=Path(cfg['metadata_root'])/'night-references'
-            if not (directory/(key+'.json')).is_file():
-                check=directory/(key+'.attempts.json')
-                attempts=load(check) if check.exists() else []
-                if len(attempts)>=3:
-                    row['wait_reason']='night_publication_needs_review'
-                    continue
-                if lookup or attempts and now<aware(attempts[-1])+timedelta(minutes=30):
-                    row['wait_reason']='waiting_for_official_night_sales'
-                    continue
-                lookup=True
         try:
-            ref = official(cfg, s, now)
-            if not ref:
-                row['wait_reason']='waiting_for_official_night_sales'
+            if not ref or not ref['close_observed']:
+                row['wait_reason']='night_close_not_observed' if ref else 'night_live_totals_missing'
+                continue
+            if now<aware(s['end'])+timedelta(minutes=20):
+                row['wait_reason']='night_history_settling'
                 continue
             plan = dict(s, id=key, reason='closed_night_native', requested_contract=s['contract'],
                         query_type='AllDay', reference=ref, priority=4 if audited else 1)
             validate_plan(plan, calendar)
-        except (OSError, ValueError, KeyError) as exc:
-            row['wait_reason']='night_reference_unverified'
+        except (ValueError, KeyError) as exc:
+            row['wait_reason']='night_plan_unverified'
             reviews.append(dict(scope=s, reason=str(exc)[:160]))
-            continue
-        if last>ref['volume']:
-            row['wait_reason']='night_capture_conflict'
             continue
         # Trading Engine accepts only a whole-night response, so a night repaired by range still needs one.
         if last==ref['volume'] and not row['gaps'] and not row['repaired'] and not row['warnings'] and s!=seed:

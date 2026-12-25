@@ -1,6 +1,6 @@
 # r070 → r071 切換工具
 
-工作識別 `switch71_20261225_001`。**未核准、未執行。** 沿用 [r070 工具](../switch71_20261225_001/README.md) 的步驟，只更換版本與允許不同的檔案。
+工作識別 `switch71_20261225_001`。**已於 2026-12-25 07:51 執行完成，核准用畢。** 使用者 07:49 核准直接更換。沿用 [r070 工具](../switch70_20261225_001/README.md) 的步驟，只更換版本與允許不同的檔案。
 
 - 允許不同的模組為 `boot_start`、`calendar_manager`、`night_plan`、版本檔與 Dashboard。設定內容不變，只有版本路徑不同。
 - 執行順序：核准後重跑 `make_binding.py` 並建立 `APPROVAL.json`，使用者在 `bind_tasks.ps1` 輸入一次 Windows 密碼，再依序執行 `check`、`prepare`、`stop`、`install`、`start`。

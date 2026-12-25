@@ -12,7 +12,9 @@ import time
 
 from .relocation import capture_path,binding_matches
 from .common import Calendar, TPE, aware, canonical, digest, file_sha, load, stamp
+from .boundary import POLICY as HCB
 from .history_schema import wall_ns
+from .night_proof import live_reference
 
 POLICY = 'IMDC_CAPTURE_COVERAGE_v1'
 CLOCK_TICK = 10**9
@@ -197,7 +199,21 @@ def capture_partition(db, scope, anchor, deadline, stitch, budget, *, check_writ
             raise ValueError('clock_review_partition_mismatch')
         if trades:last={'exchange_at':tail[3],'received_at':tail[4],'sequence':tail[2],'event_sha':tail[-1]}
     if not first or not last:return None
-    return {'first':first,'last':last,'trades':trades,'warn':warn,'anchor':anchor}
+    closing=closing_rows(db,scope,anchor,tail[0]) if trades and (scope['product'],scope['session'])==('TMF','night') else []
+    return {'first':first,'last':last,'trades':trades,'warn':warn,'anchor':anchor,'closing':closing}
+
+
+def closing_rows(db,scope,anchor,after):
+    """Trades of the closing auction are stamped just after the session and carry no trading date."""
+    end=wall_ns(aware(scope['end']));result=[]
+    for row in read_query(db,f'''SELECT {ROWS} FROM events INDEXED BY partition_events WHERE trading_date IS NULL
+            AND contract=? AND kind='Tick' AND id>? AND id<=? ORDER BY id LIMIT 64''',(scope['contract'],after,anchor['rowid'])):
+        event=unpack(row,anchor['run']);ts=wall_ns(aware(event['ExchangeTimestamp']))
+        if not end<ts<=end+HCB['MaxOffsetNs']:break
+        if event['SimTrade'] is not False:continue
+        result.append((ts,int(event['TradePrice']),event['TradeVolume'],event['TickType'],event['TotalVolume'],
+                       event['LocalEventSequence'],event['ReceivedAtUtc']))
+    return result
 
 
 def _archive(path, archive_root):
@@ -534,6 +550,8 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                              if scope['product']!='TMF' else ('waiting_history_eligibility' if cfg.get('history_accounting')=='usage_dynamic_v2'
                                    else 'waiting_off_market_or_quota') if requests_for(item,item['priority'])
                              else 'needs_qualified_anchors' if gaps or uncertain else 'no_detected_volume_gap')
+        if (scope['product'],scope['session'],scope['channel'])==('TMF','night','Tick') and 'overlap_conflict' not in uncertain:
+            item['live_night']=live_reference(scope,found,breaks)
         output.append(item)
         candidates.extend(requests_for(item,item['priority']))
     from .night_plan import closed_nights

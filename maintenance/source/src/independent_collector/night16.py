@@ -1,10 +1,11 @@
-"""Index a single, independently matched TMF close tail for post-session use only."""
+"""Index an independently matched TMF close tail for post-session use only."""
 from pathlib import Path
 import json
 from .boundary import POLICY, POLICY_SHA
-from .common import digest, load
+from .common import digest
 from .gap_coverage import cached_hash, published_source_valid
 from .night_plan import validate_plan
+from .night_proof import LIVE
 from .night_receipts import REPLAY
 
 VERIFIED = 'night_post_session_verified'
@@ -42,7 +43,8 @@ def verified_source(cfg, calendar, row):
         if proof.get('reason') != VERIFIED:return None
     plan = m['GapRepairPlan']
     validate_plan(plan, calendar)
-    key, ref = plan['id'], plan['reference']
+    # A pinned night may be judged by the live feed although it was requested before r072.
+    key, ref = plan['id'], (pin or {}).get('reference') or plan['reference']
     if (row['gap_id'] != key or json.loads(row['plan']) != plan or row['day'] != plan['day']
             or row['response_at'] != m['fetched_at'] or row['work_key'] != 'range:'+key
             or (m['request_id'], m['requested_contract'], m['requested_date'], m['requested_query_type'],
@@ -53,30 +55,28 @@ def verified_source(cfg, calendar, row):
                ('PENDING_REVIEW','request',rid,plan['day'],plan['contract'],manifest,
                 m['raw_response_sha256'],['session_coverage_partial'])):
         raise ValueError('night_tail_ledger_changed')
+    live = ref.get('basis')==LIVE
+    evidence = ((proof['volume'],proof.get('reference_sha256'))!=(ref['volume'],digest(ref)) if live else
+                any(proof.get(k)!=v for k,v in ref.items() if k!='zip_sha256'))
     check = m['RoundTripVerification']
+    tails = proof.get('tail_rows',1)
     if (not (m['FullEightFieldsAcquired'] and check['Verified'] and check['AllParquetColumnsRowsEqual']
              and check['RawDecodedBytesSHAEqual'] and check['Rows']==m['RowCount'])
-            or m['ReviewReasons']!=['session_coverage_partial'] or m['UnassignedRows']!=1
+            or m['ReviewReasons']!=['session_coverage_partial'] or m['UnassignedRows']!=tails
             or proof['gap_id']!=key or proof['policy_sha256']!=POLICY_SHA
             or not 0 < proof['tail_offset_ns'] <= POLICY['MaxOffsetNs']
             or proof['source_rows']!=[0,proof['tail_row']+1] or proof['tail_row']>=m['RowCount']
             or proof['coverage_verified'] or proof['native_tick_repair_eligible']
             or not (proof['minute_ohlcv_verified'] and proof['ordered_groups_verified'] and
                     proof['exact_month_verified'] and proof['post_session_only'])
-            or any(proof.get(k)!=v for k,v in ref.items() if k!='zip_sha256')):
+            or evidence):
         raise ValueError('night_tail_evidence_changed')
     if not published_source_valid(cfg,dict(folder=m['final'],files=m['files'])):
         raise ValueError('night_tail_files_changed')
     cached_hash(Path(m['final'])/'manifest.json',manifest)
     meta = Path(cfg['metadata_root'])
     cached_hash(meta/'calendar'/'versions'/m['CalendarSHA256']/'calendar.json',m['CalendarSHA256'])
-    directory = meta/'night-references'
-    cached_hash(directory/(ref['zip_sha256']+'.zip'),ref['zip_sha256'])
-    receipt = load(directory/(key+'.json'))
-    scope = receipt['scope']
-    if receipt['reference']!=ref or any(plan[k]!=scope[k] for k in
-            ('day','session','channel','product','contract','month','start','end')):
-        raise ValueError('night_tail_reference_changed')
+    scope = {k:plan[k] for k in ('day','session','channel','product','contract','month','start','end')}
     return dict(proof,kind='night_ohlcv_review',request_id=rid,manifest_sha256=manifest,
                 raw_sha256=m['raw_response_sha256'],review_sha256=review,reference=ref,scope=scope,
                 decision_sha256=digest([rid,manifest,review,proof]),completeness=m['SourceCompleteness'],
@@ -96,7 +96,7 @@ def project(record, source, attempt):
             and attempt['reason']=='gap_coverage_review_required'
             and record.get('source_bound',True) and not record.get('verified_night')
             and wait in ('waiting_history_eligibility','night_already_attempted','gap_coverage_review_required')
-            and record.get('night_reference',source['reference'])==source['reference']
+            and record.get('night_reference',source['reference'])['volume']==source['volume']
             and 'overlap_conflict' not in record['warnings']
             and all(span['last_total']<=source['volume'] for span in record['coverage'])):
         sources.insert(0,source)
@@ -132,7 +132,7 @@ def read_minutes(cfg, calendar, day, rid):
     minutes=[]
     proof=_summary(((t//10**9,int(px),qty) for t,px,qty in zip(
         ticks['ts'],ticks['close'],ticks['volume'])),plan,*_bounds(plan),
-        expected=plan['reference'],minute_rows=minutes)
+        expected=source['reference'],minute_rows=minutes)
     if proof['digest']!=source['digest']:raise ValueError('night_minute_digest_changed')
     return dict(scope=source['scope'],request_id=rid,decision_sha256=source['decision_sha256'],
                 manifest_sha256=source['manifest_sha256'],timezone='Asia/Taipei',label='START',

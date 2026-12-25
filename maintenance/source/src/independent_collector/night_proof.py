@@ -1,17 +1,16 @@
-"""SDK-free night coverage. TAIFEX second-resolution sales certify, never supply, ticks."""
-import csv
+"""SDK-free night coverage. The live feed of the same broker certifies a whole-night answer."""
 import hashlib
-import io
 import json
-import zipfile
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from itertools import groupby
 
+from .common import digest
+
 _NS = 10**9
 _TPE = timezone(timedelta(hours=8))
 _EPOCH = datetime(1970, 1, 1, tzinfo=_TPE)  # Shioaji's naive Taipei time axis
-_HEADER = '成交日期 商品代號 到期月份(週別) 成交時間 成交價格 成交數量(B+S) 近月價格 遠月價格 開盤集合競價'.split()
+LIVE = 'SHIOAJI_LIVE_TOTALS_V1'
 
 
 def _bounds(scope):
@@ -57,7 +56,7 @@ def verified_empty(review, certificate):
     return empty_minutes((review['end']-review['start'])//60000, observed, certificate['empty'])
 
 
-def _summary(rows, scope, start, end, *, official=False, expected=None, minute_rows=None):
+def _summary(rows, scope, start, end, *, expected=None, minute_rows=None):
     identity = [scope[k] for k in ('day', 'session', 'product', 'month', 'contract', 'channel')]
     digest = hashlib.sha256(json.dumps(['TMF-night-v1', *identity, start, end]).encode('ascii'))
     bars = {}
@@ -82,9 +81,9 @@ def _summary(rows, scope, start, end, *, official=False, expected=None, minute_r
     if not bars:
         raise ValueError('night_no_outright_reference')
     occupied = [m - start//60 for m in bars]
-    if official:
-        # The exchange file supplies the observed minute set. Admission of
-        # broker data below also requires identical ordered groups and lots.
+    live = (expected or {}).get('basis') == LIVE
+    if live:
+        # The exact running totals already leave no lots for an unobserved minute.
         missing = sorted(set(range(slots)).difference(occupied))
     else:
         missing = empty_minutes(slots, occupied, (expected or {}).get('empty_minutes', []))
@@ -94,7 +93,7 @@ def _summary(rows, scope, start, end, *, official=False, expected=None, minute_r
     if missing:
         # Keep dense v1 receipts byte-compatible. Bind the complete sparse
         # scope rather than silently treating unobserved minutes as filled.
-        result.update(empty_minutes=missing, minute_slots=slots, basis='TAIFEX_OUTRIGHT_V1')
+        result.update(empty_minutes=missing, minute_slots=slots, basis=LIVE if live else 'TAIFEX_OUTRIGHT_V1')
         result['observed_ohlcv']=hashlib.sha256(json.dumps(
             [[k-start//60,*v] for k,v in bars.items()],separators=(',',':')).encode('ascii')).hexdigest()
     if minute_rows is not None:
@@ -102,44 +101,61 @@ def _summary(rows, scope, start, end, *, official=False, expected=None, minute_r
     return result
 
 
-def _official(lines, scope, start, end):
-    if [v.strip() for v in next(lines, [])] != _HEADER:
-        raise ValueError('night_official_header')
-    dates = {(_EPOCH + timedelta(seconds=t)).strftime('%Y%m%d'): t // 86400 * 86400 for t in (start, end)}
-    for line in lines:
-        civil, product, month, clock, price, both, near, far, auction = map(str.strip, line)
-        if product != scope['product'] or month != scope['month']:
-            continue
-        if (len(clock) != 6 or not clock.isdigit() or int(clock[:2]) >= 24
-                or int(clock[2:4]) >= 60 or int(clock[4:]) >= 60):
-            raise ValueError('night_official_time')
-        # A later TAIFEX publication for this trading day can include the regular session.
-        if civil == scope['day'].replace('-', '') and '084500' <= clock <= '134500':
-            continue
-        if civil not in dates:
-            raise ValueError('night_official_date')
-        sec = dates[civil] + int(clock[:2])*3600 + int(clock[2:4])*60 + int(clock[4:])
-        price = price.removesuffix('.0')
-        if (near != '-' or far != '-' or auction not in ('', '*') or not price.isdigit() or int(price) <= 0
-                or not both.isdigit() or int(both) <= 0 or int(both) % 2):
-            raise ValueError('night_official_trade')
-        yield sec, int(price), int(both) // 2
+def live_reference(scope, sources, breaks):
+    """What the broker's own live feed proves about a closed night.
 
-
-def reference(zip_bytes: bytes, scope: dict) -> dict:
-    """Verify one original-month session in a dated TAIFEX daily sales archive."""
+    Every live trade carries the running session total, so a whole-night answer must
+    reproduce each captured stretch row by row and place it at the same total."""
     start, end = _bounds(scope)
-    try:
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
-            info, = archive.infolist()
-            if info.filename != 'Daily_' + scope['day'].replace('-', '_') + '.csv' or not 0 < info.file_size <= 64*1024**2:
-                raise ValueError('night_official_file')
-            with archive.open(info) as raw, io.TextIOWrapper(raw, encoding='cp950', newline='') as stream:
-                result = _summary(_official(csv.reader(stream), scope, start, end), scope, start, end,
-                                  official=True)
-    except (zipfile.BadZipFile, csv.Error) as exc:
-        raise ValueError('night_official_format') from exc
-    return dict(zip_sha256=hashlib.sha256(zip_bytes).hexdigest(), **result)
+    spans, final = [], None
+    for source in sources:
+        rows = [*source['trades'], *source.get('closing', ())]
+        if source['warn'] or not rows:
+            continue
+        begin = 0
+        for i in range(1, len(rows) + 1):
+            if i < len(rows) and rows[i][4] - rows[i][2] == rows[i-1][4]:
+                continue
+            part = rows[begin:i]
+            begin = i
+            spans.append(dict(run=source['anchor']['run'], database=source['anchor']['database'],
+                              tip=source['anchor']['tip'], before=part[0][4] - part[0][2], total=part[-1][4],
+                              rows=len(part), first=part[0][0], last=part[-1][0], sha256=_rows_sha(part)))
+        if final is None or rows[-1][4] >= final[0][4]:
+            final = rows[-1], source['anchor']
+    if not final or len(spans) > 32:
+        return None
+    last, anchor = final
+    closed = (_EPOCH + timedelta(seconds=end + 1))
+    def at(text):
+        return datetime.fromisoformat(text)
+    # The feed must have been listening when the session closed.
+    observed = ((anchor['closed'] is None or at(anchor['closed']) >= closed) and not any(
+        b['run'] == anchor['run'] and at(b['from']) < closed and at(b['to']) > _EPOCH + timedelta(seconds=last[0]//_NS)
+        for b in breaks))
+    spans.sort(key=lambda v: (v['before'], v['total'], v['run']))
+    return dict(basis=LIVE, volume=last[4], close_observed=observed, spans=spans)
+
+
+def _rows_sha(rows):
+    value = hashlib.sha256()
+    for row in rows:
+        value.update(f'{row[0]},{row[1]},{row[2]},{row[3]}\n'.encode('ascii'))
+    return value.hexdigest()
+
+
+def _match_live(rows, reference):
+    """Exact lots for the whole night, and exact rows wherever the live feed was captured."""
+    at, total = {0: 0}, 0
+    for i, row in enumerate(rows, 1):
+        total += row[2]
+        at[total] = i
+    if total != reference['volume']:
+        raise ValueError('night_live_volume_mismatch')
+    for span in reference['spans']:
+        i, j = at.get(span['before']), at.get(span['total'])
+        if i is None or j is None or j - i != span['rows'] or _rows_sha(rows[i:j]) != span['sha256']:
+            raise ValueError('night_live_rows_mismatch')
 
 
 def night_proof(payload: dict, plan: dict, *, partial=None) -> dict:
@@ -158,17 +174,19 @@ def night_proof(payload: dict, plan: dict, *, partial=None) -> dict:
         from .boundary import POLICY, POLICY_SHA
         info, columns = partial
         labels = columns['official_session']
+        # The closing auction can print several rows. The exact match below decides, not their number.
+        tails = info['SessionCoverage']['UnassignedRows']
         days = columns['official_trading_date']
         if (info['SchemaIntegrity'] != 'VALIDATED' or info['ReviewReasons'] != ['session_coverage_partial']
-                or info['SessionCoverage']['UnassignedRows'] != POLICY['MaxRowsPerSessionKind']
-                or first != 0 or not 0 < stop < len(ts)
-                or not 0 < ts[stop] - end * _NS <= POLICY['MaxOffsetNs']
-                or labels[stop] is not None or days[stop] is not None
+                or first != 0 or tails < 1 or not 0 < stop <= len(ts) - tails
+                or any(not 0 < ts[i] - end * _NS <= POLICY['MaxOffsetNs']
+                       or labels[i] is not None or days[i] is not None for i in range(stop, stop + tails))
                 or any(kind != ('night' if i < stop else 'day') or days[i] != plan['day']
-                       for i, kind in enumerate(labels) if i != stop)):
+                       for i, kind in enumerate(labels) if not stop <= i < stop + tails)):
             raise ValueError('night_tail_scope_or_quality')
-        tail = stop
-        stop += 1
+        tail = stop + tails - 1
+        total = sum(amounts[stop:tail+1])
+        stop += tails
 
     def trades():
         for i in range(first, stop):
@@ -179,18 +197,25 @@ def night_proof(payload: dict, plan: dict, *, partial=None) -> dict:
             yield ts[i] // _NS, int(price), qty
 
     official = plan.get('reference')
+    if not isinstance(official, dict):
+        raise ValueError('night_reference_missing')
     result = _summary(trades(), plan, start, end, expected=official)
-    if not isinstance(official, dict) or any(official.get(k) != v for k, v in result.items()):
+    if official.get('basis') == LIVE:
+        kinds = payload['tick_type']
+        _match_live([(ts[i], int(prices[i]), amounts[i], kinds[i]) for i in range(first, stop)], official)
+        result.update(basis=LIVE, reference_sha256=digest(official))
+    elif any(official.get(k) != v for k, v in result.items()):
         raise ValueError('night_official_mismatch')
     if not plan.get('id'):
         raise ValueError('night_gap_id')
     if partial is not None:
         last = bisect_left(ts, (end - 60)*_NS, first, stop)
         px = prices[last:stop]
+        several = dict(tail_rows=tails, tail_total_lots=total) if tails > 1 else {}
         return dict(coverage_verified=False, reason='night_post_session_verified',
                     gap_id=plan['id'], source_rows=[first, stop], policy_sha256=POLICY_SHA,
                     tail_row=tail, tail_ns=ts[tail], tail_offset_ns=ts[tail]-end*_NS,
-                    tail_price=int(prices[tail]), tail_lots=amounts[tail], source_session_label=None,
+                    tail_price=int(prices[tail]), tail_lots=amounts[tail], source_session_label=None, **several,
                     last_ohlcv=[int(px[0]), int(max(px)), int(min(px)), int(px[-1]), sum(amounts[last:stop])],
                     post_session_only=True, minute_ohlcv_verified=True, ordered_groups_verified=True,
                     exact_month_verified=True, native_tick_repair_eligible=False, **result)

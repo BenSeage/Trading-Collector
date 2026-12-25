@@ -116,58 +116,59 @@ with tempfile.TemporaryDirectory(prefix='.tmp-',dir=F) as tmp:
             else:raise AssertionError(url)
     else:check('old_version_holds_on_403',not first.usable and first.held and first.market=='UNKNOWN')
 
-# A closed night: the operator's own download replaces the refused request, with the same checks.
-from independent_collector import night_plan
-SAVED=W/'research_live/independent_market_collector_v3/metadata/night-references'
-saved=[json.loads(p.read_bytes()) for p in sorted(SAVED.glob('*.json')) if not p.name.endswith('.attempts.json')]
-one,two=[r for r in saved if not r['reference'].get('empty_minutes')][:2]
-named=lambda r:'Daily_'+r['scope']['day'].replace('-','_')+'.zip'
-archive=lambda r:(SAVED/(r['reference']['zip_sha256']+'.zip')).read_bytes()
-fetches=[]
-def refuse(url,**kw):
-    fetches.append(url);raise urllib.error.HTTPError(url,403,'Forbidden',{},None)
-cm.fetch=refuse
-def night(root,body):
-    meta=Path(root)/'meta';(meta/'night-references/imports').mkdir(parents=True)
-    if body:(meta/'night-references/imports'/named(one)).write_bytes(body)
-    try:return meta,night_plan.official({'metadata_root':str(meta)},one['scope'],NOW)
-    except (OSError,ValueError) as error:return meta,error
-with tempfile.TemporaryDirectory(prefix='.tmp-',dir=F) as tmp:
-    meta,got=night(Path(tmp)/'a',archive(one))
-    if NEW:
-        check('downloaded_official_file_gives_the_same_reference',got==one['reference'] and not fetches,got)
-        check('import_uses_no_download_attempt',not list((meta/'night-references').glob('*.attempts.json')))
-        check('imported_file_is_kept_by_hash',(meta/'night-references'/(one['reference']['zip_sha256']+'.zip')).read_bytes()==archive(one))
-        fetches.clear();meta,got=night(Path(tmp)/'b',archive(two))
-        check('file_of_another_day_is_refused',isinstance(got,ValueError) and not fetches and not list((meta/'night-references').glob('*.zip')),got)
-        meta,got=night(Path(tmp)/'c',b'<html>challenge</html>')
-        check('saved_web_page_is_refused',isinstance(got,ValueError),got)
-        meta,got=night(Path(tmp)/'d',None)
-        check('without_a_file_the_old_request_is_used',isinstance(got,OSError) and len(fetches)==1)
-    else:check('old_version_ignores_the_file',isinstance(got,OSError) and len(fetches)==1)
+if int(VERSION[-3:])<72:  # r072 no longer reads the exchange file. See tail72_20261225_001.
+    # A closed night: the operator's own download replaces the refused request, with the same checks.
+    from independent_collector import night_plan
+    SAVED=W/'research_live/independent_market_collector_v3/metadata/night-references'
+    saved=[json.loads(p.read_bytes()) for p in sorted(SAVED.glob('*.json')) if not p.name.endswith('.attempts.json')]
+    one,two=[r for r in saved if not r['reference'].get('empty_minutes')][:2]
+    named=lambda r:'Daily_'+r['scope']['day'].replace('-','_')+'.zip'
+    archive=lambda r:(SAVED/(r['reference']['zip_sha256']+'.zip')).read_bytes()
+    fetches=[]
+    def refuse(url,**kw):
+        fetches.append(url);raise urllib.error.HTTPError(url,403,'Forbidden',{},None)
+    cm.fetch=refuse
+    def night(root,body):
+        meta=Path(root)/'meta';(meta/'night-references/imports').mkdir(parents=True)
+        if body:(meta/'night-references/imports'/named(one)).write_bytes(body)
+        try:return meta,night_plan.official({'metadata_root':str(meta)},one['scope'],NOW)
+        except (OSError,ValueError) as error:return meta,error
+    with tempfile.TemporaryDirectory(prefix='.tmp-',dir=F) as tmp:
+        meta,got=night(Path(tmp)/'a',archive(one))
+        if NEW:
+            check('downloaded_official_file_gives_the_same_reference',got==one['reference'] and not fetches,got)
+            check('import_uses_no_download_attempt',not list((meta/'night-references').glob('*.attempts.json')))
+            check('imported_file_is_kept_by_hash',(meta/'night-references'/(one['reference']['zip_sha256']+'.zip')).read_bytes()==archive(one))
+            fetches.clear();meta,got=night(Path(tmp)/'b',archive(two))
+            check('file_of_another_day_is_refused',isinstance(got,ValueError) and not fetches and not list((meta/'night-references').glob('*.zip')),got)
+            meta,got=night(Path(tmp)/'c',b'<html>challenge</html>')
+            check('saved_web_page_is_refused',isinstance(got,ValueError),got)
+            meta,got=night(Path(tmp)/'d',None)
+            check('without_a_file_the_old_request_is_used',isinstance(got,OSError) and len(fetches)==1)
+        else:check('old_version_ignores_the_file',isinstance(got,OSError) and len(fetches)==1)
 
-# A night whose gap was repaired by a range query still needs one whole-night response.
-from independent_collector import gap_coverage
-calendar=cm.open_bundle(json.loads((SAVED.parent/'calendar/active.json').read_bytes())['folder'])[0]
-TARGET={'day':'2026-12-28','session':'night','product':'TMF','contract':'TMFA7','month':'202701','channel':'Tick','start':'2026-12-24T15:00:00+08:00','end':'2026-12-25T05:00:00+08:00'}
-KEY='01f40e95d3638cfb0aa22742a9c1289fc92d95ae9708f6a2484ad2fdc1e73ae4'
-check('scope_identity_matches_the_live_night',night_plan.identity(TARGET)==KEY)
-REF={'digest':'a'*64,'zip_sha256':'b'*64,'minutes':840,'volume':164249,'last_trade':'2026-12-25T04:59:59+08:00'}
-def planned(*,last=164249,gaps=(),repaired=(),warnings=(),published=()):
-    row={'scope':dict(TARGET),'priority':1,'observed':[],'coverage':[{'last_total':last}],'gaps':list(gaps),'repaired':list(repaired),'sources':[],'warnings':list(warnings)}
-    kept=night_plan.official,gap_coverage.published_source_valid
-    night_plan.official=lambda *a:dict(REF);gap_coverage.published_source_valid=lambda *a:True
-    try:out=night_plan.closed_nights({'night_native_repair':night_plan.POLICY},calendar,datetime(2026,12,25,4,tzinfo=UTC),[row],list(published),[])
-    finally:night_plan.official,gap_coverage.published_source_valid=kept
-    return out,row['wait_reason']
-span={'start':'2026-12-24T15:16:52+08:00','end':'2026-12-24T15:43:32+08:00'}
-out,why=planned(repaired=[span])
-if NEW:check('repaired_night_gets_one_whole_night_query',len(out)==1 and out[0]['id']==KEY and out[0]['query_type']=='AllDay' and why=='waiting_history_eligibility',(out,why))
-else:check('old_version_never_asks_again',out==[] and why=='no_detected_volume_gap')
-check('complete_night_is_not_queried',planned()==([],'no_detected_volume_gap'))
-check('open_gap_is_still_queried',len(planned(gaps=[span])[0])==1)
-check('published_night_is_not_queried_again',planned(repaired=[span],published=[{'id':KEY,'coverage_verified':True,'source':'x','reference':REF}])==([],'verified_closed_night_history'))
-check('more_volume_than_official_is_a_conflict',planned(last=164250,repaired=[span])==([],'night_capture_conflict'))
+    # A night whose gap was repaired by a range query still needs one whole-night response.
+    from independent_collector import gap_coverage
+    calendar=cm.open_bundle(json.loads((SAVED.parent/'calendar/active.json').read_bytes())['folder'])[0]
+    TARGET={'day':'2026-12-28','session':'night','product':'TMF','contract':'TMFA7','month':'202701','channel':'Tick','start':'2026-12-24T15:00:00+08:00','end':'2026-12-25T05:00:00+08:00'}
+    KEY='01f40e95d3638cfb0aa22742a9c1289fc92d95ae9708f6a2484ad2fdc1e73ae4'
+    check('scope_identity_matches_the_live_night',night_plan.identity(TARGET)==KEY)
+    REF={'digest':'a'*64,'zip_sha256':'b'*64,'minutes':840,'volume':164249,'last_trade':'2026-12-25T04:59:59+08:00'}
+    def planned(*,last=164249,gaps=(),repaired=(),warnings=(),published=()):
+        row={'scope':dict(TARGET),'priority':1,'observed':[],'coverage':[{'last_total':last}],'gaps':list(gaps),'repaired':list(repaired),'sources':[],'warnings':list(warnings)}
+        kept=night_plan.official,gap_coverage.published_source_valid
+        night_plan.official=lambda *a:dict(REF);gap_coverage.published_source_valid=lambda *a:True
+        try:out=night_plan.closed_nights({'night_native_repair':night_plan.POLICY},calendar,datetime(2026,12,25,4,tzinfo=UTC),[row],list(published),[])
+        finally:night_plan.official,gap_coverage.published_source_valid=kept
+        return out,row['wait_reason']
+    span={'start':'2026-12-24T15:16:52+08:00','end':'2026-12-24T15:43:32+08:00'}
+    out,why=planned(repaired=[span])
+    if NEW:check('repaired_night_gets_one_whole_night_query',len(out)==1 and out[0]['id']==KEY and out[0]['query_type']=='AllDay' and why=='waiting_history_eligibility',(out,why))
+    else:check('old_version_never_asks_again',out==[] and why=='no_detected_volume_gap')
+    check('complete_night_is_not_queried',planned()==([],'no_detected_volume_gap'))
+    check('open_gap_is_still_queried',len(planned(gaps=[span])[0])==1)
+    check('published_night_is_not_queried_again',planned(repaired=[span],published=[{'id':KEY,'coverage_verified':True,'source':'x','reference':REF}])==([],'verified_closed_night_history'))
+    check('more_volume_than_official_is_a_conflict',planned(last=164250,repaired=[span])==([],'night_capture_conflict'))
 
 # Boot identity: the first Windows answers after a boot can be slow.
 answer=json.dumps({'record_id':7,'start_time':'2026-12-24T23:02:15.5000000Z','current_boot':'2026-12-24T23:02:15.5000000Z'})

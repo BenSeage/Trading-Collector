@@ -675,12 +675,13 @@ def gap_projection(path):
                 source,=[s for s in row['sources'] if s.get('kind')=='night_ohlcv_review']
                 if (not night_attempt or source['request_id']!=night_attempt['request_id']
                         or source['scope']!=scope or source['gap_id']!=row['night_request_id']
-                        or source['reference']['digest']!=source['digest']):
+                        or source['reference'].get('digest',source['digest'])!=source['digest']):
                     raise ValueError('night_projection_mismatch')
                 post={k:source[k] for k in ('request_id','source_rows','manifest_sha256','decision_sha256','review_sha256',
                     'tail_row','tail_lots','tail_price','tail_offset_ns','minutes','volume','groups','last_ohlcv',
                     'exact_month_verified','ordered_groups_verified','minute_ohlcv_verified','post_session_only',
                     'native_tick_repair_eligible','completeness')}
+                post.update(basis=source.get('basis'),tail_rows=source.get('tail_rows',1),tail_total_lots=source.get('tail_total_lots',source['tail_lots']))
             covered=[{k:segment.get(k) for k in ('first','last','first_total','last_total','run')} for segment in row['coverage'][:16]]
             gaps=[{**{k:g.get(k) for k in ('id','left','right','missing_volume','reason')},
                    'attempt':snapshot.get('attempts',{}).get(g.get('id'))} for g in row['gaps'][:16]]
