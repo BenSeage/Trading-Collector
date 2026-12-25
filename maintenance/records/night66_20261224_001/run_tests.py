@@ -19,6 +19,7 @@ from independent_collector.common import calendar_from_config,aware
 from independent_collector.state import State
 TPE=timezone(timedelta(hours=8));NOW=aware('2026-12-12T12:00:00+08:00')  # a closed Saturday
 CFG=json.loads((R/'operations/LONG_TERM_CONFIG.TEMPLATE.json').read_bytes())
+CFG.update(historical_mtx_enabled=False,historical_products_enabled=['TMF'])  # TMF rules only. MTX after TMF is covered by mtx74.
 SIX={'2026-01-01':'2026-01-02','2026-02-12':'2026-02-23','2026-02-27':'2026-03-02',
      '2026-04-03':'2026-04-07','2026-05-01':'2026-05-04','2026-06-19':'2026-06-22'}
 CLOSED_NIGHT='closed_night_civil_date'

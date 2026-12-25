@@ -6,7 +6,7 @@ import multiprocessing,threading,contextlib,json,time,uuid,os,shutil,hashlib,sys
 from datetime import datetime,timezone
 from . import VERSION
 from .relocation import capture_path
-from .common import load,atomic,canonical,digest,file_sha,stamp,aware,calendar_from_config,validate_config,integer
+from .common import HISTORY_CONTRACTS,load,atomic,canonical,digest,file_sha,stamp,aware,calendar_from_config,validate_config,integer
 from .historical_calendar import for_request
 from .closed_nights import NIGHTS as CLOSED_NIGHTS, planned as closed_night
 from .state import State
@@ -222,7 +222,7 @@ def history_pool():
 
 class Service:
     def __init__(self,cfg,permit,state,owner,pool,calendar,run):
-        self.cfg=cfg;self.permit=permit;self.state=state;self.owner=owner;self.pool=pool;self.calendar=calendar;self.run=run;self.pending=None;self.processing=None;self.paused=False;self.pause_reason='initializing';self.last_result=None
+        self.cfg=cfg;self.permit=permit;self.state=state;self.owner=owner;self.pool=pool;self.calendar=calendar;self.run=run;self.pending=None;self.processing=None;self.paused=False;self.pause_reason='initializing';self.last_result=None;self.current_product='TMF'
         self.scheduler_state=None;self.scheduler_context={};self.next_schedule_check=0;self.current_minute=None
         self.history_storage_ready=True
         self.gap_observer=None;self.current_repair=None;self.history_not_before=0
@@ -305,7 +305,7 @@ class Service:
             current=next((r for r in requests if r['state'] in ('INFLIGHT','UNKNOWN')),None)
             scope=json.loads(current.get('repair_plan') or current.get('minute_plan') or '{}') if current else {}
             self.scheduler_state['current_work']=({'product':current['product'],'date':current['day'],
-                'session':scope.get('session','all_day'),'contract':scope.get('contract','TMFR1'),
+                'session':scope.get('session','all_day'),'contract':scope.get('contract',HISTORY_CONTRACTS[current['product']]),
                 'method':current.get('dispatch_method') or 'ticks'} if current else None)
             latest=next((r for r in reversed(requests) if r.get('usage_after') and 'bytes' in json.loads(r['usage_after'])),None)
             self.scheduler_state['last_usage_delta_bytes']=(
@@ -360,15 +360,17 @@ class Service:
                     failure=load(m['evidence_path'])
                     s.fail(r,'historical_snapshot_failed',now.timestamp(),c['historical_retry_backoff'],0,review='snapshot_preservation_boundary',failure_manifest=failure)
                     s.evidence('snapshot_failure_evidence',m)
+                    if self.current_product!='TMF':self.pause_reason='mtx_history_day_unfinished';return
                     self.paused=not (self.current_repair or self.current_minute);self.pause_reason='gap_repair_review_required' if self.current_repair or self.current_minute else 'history_review_required'
                     return
                 s.staged(r,m['OfficialTradingDate'],m);publish(m,c['historical_storage_root']);s.commit_publication(r,after)
                 self.local_losses=0
                 if m.get('RequiresOperatorReview') and s.history_review():self.paused=True;self.pause_reason='history_review_required'
-                if not self.current_repair and not self.current_minute:
+                if not self.current_repair and not self.current_minute and self.current_product=='TMF':
                     if m['ValidationStatus']=='PARTIAL':s.db.execute("UPDATE jobs SET next_retry=? WHERE product='TMF' AND day=?",(now.timestamp()+c['historical_retry_backoff'],m['OfficialTradingDate']))
                     s.db.execute("INSERT OR REPLACE INTO control VALUES('backfill_cursor',?)",(m['OfficialTradingDate'],))
-                self.last_result=m
+                # The capture-gap reader rescans for each new result here. MTX cannot change a TMF gap.
+                if self.current_product=='TMF':self.last_result=m
             except BaseException as error:
                 self.diagnose(error,'history_worker_or_publication')
                 uncertain=s.db.execute('SELECT 1 FROM publication WHERE id=?',(r,)).fetchone() is not None
@@ -441,7 +443,7 @@ class Service:
                 s.evidence('shared_usage_delta',{'request_id':r,'delta':delta,'attribution':'shared_person_usage_not_exact_request_cost'})
                 # Account usage may include other applications. Preserve the request's own planned reservation.
                 data_calendar=self.calendar if self.current_repair or self.current_minute else for_request(c,day,self.calendar)
-                meta={'requested_contract':'TMFR1','requested_date':day,'requested_query_type':'AllDay','resolved_contract_at_request':self.owner.capture.contracts,
+                meta={'requested_contract':HISTORY_CONTRACTS[self.current_product],'requested_date':day,'requested_query_type':'AllDay','resolved_contract_at_request':self.owner.capture.contracts,
                       'actual_contract_code':None,'actual_delivery_month':None,'contract_verified':False,'contract_type':'R1','SDKVersion':'1.8.0','source':'Shioaji_HistoricalTicks',
                       'timestamp_semantics':'Taipei_naive_epoch_ns','timestamp_semantics_qualification':'SDK_contract_and_existing_reader_not_real_market_validated','request_id':r,
                       'SourceSHA256':self.permit.get('source_sha256'),'CalendarSHA256':getattr(data_calendar,'sha256',digest(data_calendar.value)),'CalendarVersion':data_calendar.version,
@@ -461,8 +463,9 @@ class Service:
                 self.processing=(r,work,after)
             except SnapshotFailure as error:
                 self.diagnose(error,'history_callback_snapshot')
-                self.paused=not (self.current_repair or self.current_minute);self.pause_reason='gap_repair_review_required' if self.current_repair or self.current_minute else 'history_review_required'
-                meta={'requested_contract':'TMFR1','requested_date':day,'requested_query_type':'AllDay','SDKVersion':'1.8.0','SourceSHA256':self.permit.get('source_sha256'),'request_id':r,'fetched_at':response or stamp()}
+                if self.current_product!='TMF':self.pause_reason='mtx_history_day_unfinished'
+                else:self.paused=not (self.current_repair or self.current_minute);self.pause_reason='gap_repair_review_required' if self.current_repair or self.current_minute else 'history_review_required'
+                meta={'requested_contract':HISTORY_CONTRACTS[self.current_product],'requested_date':day,'requested_query_type':'AllDay','SDKVersion':'1.8.0','SourceSHA256':self.permit.get('source_sha256'),'request_id':r,'fetched_at':response or stamp()}
                 if self.current_repair:
                     repair=self.current_repair
                     meta.update(GapRepairPlan=repair,requested_contract=repair['contract'],requested_query_type=repair['query_type'],
@@ -567,7 +570,8 @@ class Service:
         repair=candidate.get('repair');minute=candidate.get('minute')
         night=repair and repair['query_type']=='AllDay'
         data_calendar=self.calendar if repair or minute else for_request(c,day,self.calendar)
-        s.reserve(r,day,cycle,reserved,usage,now.timestamp(),repair=repair,
+        product=candidate['product']
+        s.reserve(r,day,cycle,reserved,usage,now.timestamp(),product=product,repair=repair,
                   method=candidate.get('method','ticks') if dynamic else None,minute=minute)
         s.evidence('history_request_calendar',{'request_id':r,'CalendarSHA256':getattr(data_calendar,'sha256',digest(data_calendar.value)),'CalendarVersion':data_calendar.version,'before_SDK':True})
         calendar=self.calendar
@@ -594,10 +598,11 @@ class Service:
                                 not (repair or minute),resource_snapshot=decision)
             elif not calendar.history_window(current,c)[0] or repair and current<=aware(repair['end']):
                 raise RuntimeError('repair_session_or_calendar_changed')
-        self.current_repair=repair;self.current_minute=minute
+        self.current_repair=repair;self.current_minute=minute;self.current_product=product
         # The SDK Owner checks actual remaining bytes again. Only the new estimate is reserved in SQLite.
         extra=(repair,reserved+held,minute) if dynamic else (repair,) if repair else ()
         if night and dynamic:extra+=(calendar,)
+        elif product!='TMF':extra+=(None,HISTORY_CONTRACTS[product])
         f=self.owner.submit(candidate.get('method','ticks'),day,self.permit,check_dispatch,*extra);self.pending=(r,day,f,now.timestamp(),usage,False);self.pause_reason=None;self.next_schedule_check=0
 
 def run(cfg,authorization):

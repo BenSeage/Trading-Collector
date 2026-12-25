@@ -47,6 +47,7 @@ def health():
         archive_status={'inflight':False,'pending_source_bytes':22659117056,'state':'IDLE','failed':[] if scene!='archive' else [
             {'run_id':'IMDC_TEST_A','reason':'archive_deadline','source_bytes':11116388352,'redo_planned':False},{'run_id':'IMDC_TEST_B','reason':'nonempty_closed_WAL_retained_no_unsafe_checkpoint','source_bytes':3946205184,'redo_planned':False}]},
         historical_scheduler=dict(policy='usage_dynamic_v2',blocking_reasons=[],observed_at=stamp(),market_status='CLOSED' if scene in ('closed','archive') else 'OPEN',queued_jobs=6,execution_state='waiting_off_market',
+            **({'mtx_history':dict(target_days=587,saved_days=120,partial_days=30,failed_days=2,queued_days=471,stopped=scene=='fault')} if int(NAME[1:4])>=74 else {}),
             last_request={},traffic=dict(limit_bytes=limit,used_bytes=9000000,available_bytes=limit-61428800,reserve_bytes=52428800,percent_used=1.7,usage_reason=None)),
         resource_supervision=dict(status='HEALTHY',stop_required=False,capacity_mode='long_term',long_term_capacity=dict(C_minimum_free_bytes=53687091200,D_minimum_free_bytes=107374182400),
             latest=dict(C_free_bytes=2.8e11,D_free_bytes=1.5e12,volumes={'C':dict(total_bytes=2e12,used_bytes=1.72e12,free_bytes=2.8e11)})))
@@ -93,6 +94,8 @@ try:
     check('day three lanes received',ask(eval="[...document.querySelectorAll('.track')].filter(t=>t.querySelector('.got')).length")==3)
     check('every collected channel is live',ask(eval="document.querySelectorAll('.channel').length*100+document.querySelectorAll('.channel.ok').length")==303*len(cfg['live_channels']))
     ask(shot='day.png')
+    if int(NAME[1:4])>=74:
+        check('MTX progress is separate from TMF',until("document.querySelector('.follow')?.innerText.includes('120 / 587 日')") and ask(eval="document.querySelectorAll('.follow .stack i').length")==4,ask(eval="document.querySelector('.follow')?.innerText"))
     show('night','正在收集夜盤行情')
     check('night crosses midnight',ask(eval="parseFloat(document.querySelector('.track .now').style.left)>60&&document.querySelectorAll('.axis small').length>=5"),ask(eval="document.querySelector('.axis').innerText"))
     check('axis labels do not overlap',ask(eval="(()=>{const r=[...document.querySelectorAll('.axis small')].map(e=>e.getBoundingClientRect()).sort((a,b)=>a.left-b.left);return r.every((b,i)=>!i||b.left>=r[i-1].right)})()"))
@@ -104,7 +107,9 @@ try:
         ask(shot='archive.png');ask(eval="location.hash='storage';1");check('storage page lists each failure',until("['IMDC_TEST_A：封存逾時','IMDC_TEST_B：停止時留下未合併的暫存檔'].every(x=>document.querySelector('main').innerText.includes(x))"),ask(eval="document.querySelector('main').innerText"))
         ask(eval="location.hash='overview';1");until(H1)
     show('fault','正在收集日盤行情，但有問題')
-    text=ask(eval="document.querySelector('.alerts').innerText");check('fault alerts listed','3 次錯誤' in text and 'MTX' in text,text);ask(shot='fault.png')
+    text=ask(eval="document.querySelector('.alerts').innerText")
+    if int(NAME[1:4])>=74:check('MTX stop is reported','MTX 連續三日下載失敗' in text,text)
+    check('fault alerts listed','3 次錯誤' in text and 'MTX' in text,text);ask(shot='fault.png')
     show('offline','券商連線已中斷')
     show('day','正在收集日盤行情')
     check('controls enabled',until("[...document.querySelectorAll('.menu button')].every(b=>!b.disabled)"))

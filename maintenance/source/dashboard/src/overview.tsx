@@ -39,6 +39,7 @@ export function findAlerts(s: Data, now: number, usageIssue: string | null): Ale
     add(h.recovery_watchdog?.state && !/^(STANDBY|RECOVERING)$/.test(h.recovery_watchdog.state), 'warn', '自動恢復：' + stateText(h.recovery_watchdog?.state), 'system');
     add(h.history_paused, 'warn', '歷史補齊已暫停', 'history');
     add(s.history?.review_hold?.reason, 'warn', '歷史補齊停下待審：' + reasonText(s.history?.review_hold?.reason), 'history');
+    add(s.historical_scheduler?.mtx_history?.stopped, 'warn', reasonText('mtx_repeated_failure'), 'history');
     const failed = s.archive_status?.failed ?? [];
     add(failed.length, 'warn', `${failed.length} 份行情檔封存失敗，原始檔已保留在 C 槽`, 'storage');
     add(usageIssue, 'warn', reasonText(usageIssue), 'usage');
@@ -119,14 +120,16 @@ function RateChart({ series }: { series: Data[] }) {
 
 function historyActivity(s: Data, now: number): { tone: Tone; state: string; detail: string } {
     const q = s.historical_scheduler ?? {}, h = s.health ?? {}, left = q.queued_jobs, window = s.history?.next_window;
+    const mtx = q.mtx_history, rest = mtx && !mtx.stopped ? mtx.queued_days : 0;
+    if (h.history_pending && q.current_work?.product === 'MTX') return { tone: 'ok', state: '下載中', detail: `MTX，還有 ${count(rest)} 日` };
     if (h.history_pending) return { tone: 'ok', state: '下載中', detail: typeof left === 'number' ? `待補 ${count(left)} 筆` : '等待券商回覆' };
     if (h.history_processing) return { tone: 'ok', state: '核對中', detail: '已下載，正在存檔並核對' };
     if (h.history_paused) return { tone: 'warn', state: '已暫停', detail: '可從右上角「控制」恢復' };
-    if (left === 0) return { tone: 'wait', state: '沒有待補', detail: '有新的缺口會自動排入' };
+    if (left === 0 && !rest) return { tone: 'wait', state: '沒有待補', detail: '有新的缺口會自動排入' };
     if (typeof left !== 'number') return { tone: 'wait', state: unknown, detail: '等待排程判定' };
     const start = window ? Date.parse(window.start) : NaN;
     const when = start > now ? `最快 ${dayOf(start) === dayOf(now) ? '今天' : dayOf(start).slice(5).replace('-', '/')} ${clock(start)} 開始` : reasonText(q.execution_state);
-    return { tone: 'wait', state: '等待中', detail: `待補 ${count(left)} 筆，${when}` };
+    return { tone: 'wait', state: '等待中', detail: left === 0 ? `MTX 還有 ${count(rest)} 日，${when}` : `待補 ${count(left)} 筆，${when}` };
 }
 
 function archiveActivity(s: Data): { tone: Tone; state: string; detail: string } {
@@ -159,6 +162,11 @@ export function Now({ s, now, live, usageIssue }: { s: Data; now: number; live: 
         ['raw', '只有原始檔', summary.raw_only_days], ['none', '還沒有資料', summary.missing_days],
     ] as [string, string, number][] : [];
     const percent = total > 0 && typeof summary.processed_eight_days === 'number' ? Math.floor(summary.processed_eight_days / total * 100) : null;
+    const mtx = s.historical_scheduler?.mtx_history;
+    const mtxParts = mtx ? [
+        ['done', '已下載', mtx.saved_days - mtx.partial_days], ['check', '已下載，待核對', mtx.partial_days],
+        ['raw', '沒有取得', mtx.failed_days], ['none', '還沒下載', Math.max(0, mtx.target_days - mtx.saved_days - mtx.failed_days)],
+    ] as [string, string, number][] : [];
     const traffic = s.historical_scheduler?.traffic ?? {}, disk = s.storage?.latest ?? {}, volume = disk.volumes?.C, floor = s.storage?.long_term_capacity ?? {};
     const rate = s.series?.at(-1)?.rate;
     return <div className={'now-page' + (s.state && !live ? ' stale' : '')}>
@@ -189,6 +197,8 @@ export function Now({ s, now, live, usageIssue }: { s: Data; now: number; live: 
                     <div className="stack" role="img" aria-label={parts.map(([, n, v]) => `${n} ${count(v)} 日`).join('，')}>{parts.filter(p => p[2] > 0).map(([k, n, v]) => <i key={k} className={k} title={`${n} ${count(v)} 日`} style={{ flexGrow: v }}/>)}</div>
                     <ul>{parts.map(([k, n, v]) => <li key={k}><i className={k}/>{n}<b>{count(v)}</b></li>)}</ul>
                 </>}
+                {mtx && <div className="follow"><p><b>MTX</b><span>TMF 補完後接著下載，{count(mtx.saved_days)} / {count(mtx.target_days)} 日</span></p>
+                    <div className="stack" role="img" aria-label={'MTX ' + mtxParts.map(([, n, v]) => `${n} ${count(v)} 日`).join('，')}>{mtxParts.filter(p => p[2] > 0).map(([k, n, v]) => <i key={k} className={k} title={`MTX ${n} ${count(v)} 日`} style={{ flexGrow: v }}/>)}</div></div>}
                 <a className="more" href="#history">看每一天</a></section>
             <section className="card"><h2>三項商品</h2>
                 <div className="products">{PRODUCTS.map(([product, name]) => <div key={product}><span><b>{product}</b>{name}</span>{[...new Set<string>((s.live ?? []).map((r: Data) => r.kind))].map(kind => {

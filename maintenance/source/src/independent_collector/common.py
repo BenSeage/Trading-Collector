@@ -71,6 +71,12 @@ def calendar_from_config(cfg):
         if not coverage(calendar):raise ValueError('verified_schedule_coverage_required')
     return calendar
 
+# Products with an all-day history plan, and the continuous contract each is queried by.
+HISTORY_CONTRACTS={'TMF':'TMFR1','MTX':'MXFR1'}
+
+def history_product(contract):
+    return 'MTX' if contract==HISTORY_CONTRACTS['MTX'] else 'TMF'
+
 def validate_config(c):
     if c.get('night_native_repair') is not None:
         if (c['night_native_repair']!='closed_all_day_v1' or c.get('history_accounting')!='usage_dynamic_v2'
@@ -99,7 +105,8 @@ def validate_config(c):
         if c.get('historical_allowed_windows')!=[] or not c.get('historical_schedule_calendar_path'):raise ValueError('dynamic_mode_requires_coverage_not_fixed_windows')
     if type(c.get('historical_legacy_upgrade_enabled',False)) is not bool:raise ValueError('legacy_upgrade_boolean_required')
     if c['timezone']!='Asia/Taipei' or c['historical_priority_mode']!='strict' or c['historical_primary_product']!='TMF' or c['historical_contract_type']!='R1':raise ValueError('strict_TMF_configuration_required')
-    if c['historical_products_enabled']!=['TMF'] or c['historical_tx_enabled'] or c['historical_mtx_enabled'] or c['allow_other_products_before_tmf_completion']:raise ValueError('other_products_require_separate_implementation_and_authorization')
+    products=['TMF','MTX'] if c['historical_mtx_enabled'] is True and c.get('history_accounting')=='usage_dynamic_v2' else ['TMF']
+    if c['historical_products_enabled']!=products or c['historical_tx_enabled'] or c['historical_mtx_enabled'] not in (False,True) or c['historical_mtx_enabled'] and products==['TMF'] or c['allow_other_products_before_tmf_completion']:raise ValueError('other_products_require_separate_implementation_and_authorization')
     if sorted(c['live_products'])!=['MTX','TMF','TX'] or sorted(c['live_channels']) not in (['Tick'],['BidAsk','Tick']) or c['historical_max_inflight']!=1:raise ValueError('live_channels_and_single_history_required')
     if set(c['live_contracts'])!={'TMF','TX','MTX'}:raise ValueError('three_live_contracts_required')
     import re

@@ -28,7 +28,7 @@
 | 階段 | 主要程式及判斷 |
 |---|---|
 | 定義時段 | `calendar_manager.py`、`calendar_review.py`、`historical_calendar.py`、`calendar_windows.py`。官方交易日、來源日期、實體到期月分開。r072（未部署）起日曆只當預測，由永豐成交確認是否開盤，見 [D22](DECISIONS.md)。臨時公告按全文及附件裁決。 |
-| 候選與資源 | `gap_coverage.py`、`night_plan.closed_nights`、`schedule.plan`、`Service.minute_jobs / refresh_schedule / history_step`。`history_resources.dispatch_resources` 核對即時負擔與互斥。`history_budget.dynamic_eligibility / cycle_budget` 判斷流量、成本及額度。 |
+| 候選與資源 | `gap_coverage.py`、`night_plan.closed_nights`、`schedule.plan`、`Service.minute_jobs / refresh_schedule / history_step`。`history_resources.dispatch_resources` 核對即時負擔與互斥。`history_budget.dynamic_eligibility / cycle_budget` 判斷流量、成本及額度。r074（未部署）起，TMF 無待補工作時由 `schedule.mtx_plan` 接續 MTX，進度見狀態檔的 `historical_scheduler.mtx_history`，見 [D25](DECISIONS.md)。 |
 | 交易式派送帳本 | [state.py](../maintenance/source/src/independent_collector/state.py) 的 `reserve → fence_history → observe_history_sdk`。分開記錄資格預留、持久 Fence、SDK 進入與回應。未派送走 `not_dispatched`，結果未明保留責任。 |
 | 資料發布 | `history_schema.validate_ticks`、`history.stage / verify_roundtrip / publish`、`State.staged / commit_publication`。分查 `requests`、`history_dispatch`、`publication`、`history_item_reviews`。發布完成、驗證狀態、用途資格可以不同。`release_observed` 另記預算解除。 |
 | 讀取資格 | `item_reviews.py`、`review_index.py`、`session_quality.py`、`reference_minutes.py`、`chart_use.py`。原始發現、追加裁決與分盤用途各自保留。跨來源以 Request、Manifest、列界及月份驗證，不能靠日期相同合併。 |

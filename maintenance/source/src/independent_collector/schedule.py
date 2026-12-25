@@ -1,12 +1,11 @@
 """Strict TMF scheduling and Collector-owned history budget accounting."""
 from datetime import timedelta,datetime,timezone
-from .common import aware,integer
+from .common import HISTORY_CONTRACTS,aware,integer
 from .history_budget import DYNAMIC, dynamic_eligibility
 
-def plan(calendar,jobs,cfg,now,repairs=()):
-    import json
-    begin=cfg.get('backfill_start_date')
-    if not begin:return {'reason':'historical_start_not_approved','jobs':[],'target_count':None}
+def history_dates(calendar,cfg,now):
+    """Completed official dates in the approved range, and the years no calendar qualifies."""
+    begin=cfg['backfill_start_date']
     dates=[d for d in calendar.completed(now) if d>=begin and (cfg['backfill_end_date']=='latest_completed_trading_day' or d<=cfg['backfill_end_date'])]
     unqualified=set(cfg.get('historical_unqualified_years',[]))
     dates=[d for d in dates if int(d[:4]) not in unqualified]
@@ -20,6 +19,27 @@ def plan(calendar,jobs,cfg,now,repairs=()):
             dates=[d for d in extension.dates if d>=begin and
                    (cfg['backfill_end_date']=='latest_completed_trading_day' or d<=cfg['backfill_end_date'])]+dates
             unqualified=unqualified-YEARS
+    return dates,unqualified
+
+def mtx_plan(calendar,cfg,now):
+    """The same official dates as TMF, asked for MTX once each. Newest first. Whether a date was
+    already asked is decided by its work key in the request ledger, not here."""
+    if not cfg.get('historical_mtx_enabled') or not cfg.get('backfill_start_date'):return []
+    from .closed_nights import NIGHTS, scope
+    dates,unqualified=history_dates(calendar,cfg,now)
+    for d in NIGHTS:
+        if d<cfg['backfill_start_date'] or int(d[:4]) in unqualified or cfg['backfill_end_date']!='latest_completed_trading_day' and d>cfg['backfill_end_date']:continue
+        try:night=scope(calendar,d)
+        except ValueError:continue
+        if now>aware(night['end']):dates.append(d)
+    return [{'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':d,'priority':9,
+             'priority_name':'mtx_after_tmf','target_generation':'hist_v2'} for d in sorted(set(dates),reverse=True)]
+
+def plan(calendar,jobs,cfg,now,repairs=()):
+    import json
+    begin=cfg.get('backfill_start_date')
+    if not begin:return {'reason':'historical_start_not_approved','jobs':[],'target_count':None}
+    dates,unqualified=history_dates(calendar,cfg,now)
     if not dates and unqualified:return {'reason':'historical_year_official_calendar_unqualified','jobs':[],'target_count':None,'blocked_years':sorted(unqualified)}
     if not dates:return {'reason':'no_completed_official_dates_in_known_calendar','jobs':[],'target_count':0}
     legacy={j['day']:j for j in jobs if j['product']=='TMF' and j.get('generation')=='legacy_v1'}
@@ -92,7 +112,7 @@ def plan(calendar,jobs,cfg,now,repairs=()):
     return {'reason':'ok','jobs':ordered,'known_calendar_target_count':len(dates),'blocked_calendar_years':sorted(unqualified),
         'target_count':len(dates) if begin>=min(calendar.dates) and calendar.value.get('historical_denominator_qualified',True) and not any(int(begin[:4])<=y<=int(dates[-1][:4]) for y in unqualified) else None,
         'calendar_prefix_missing':begin<min(calendar.dates),'quarantined_dates':calendar.value.get('quarantined_dates',[]),
-        'legacy_upgrade_enabled':cfg.get('historical_legacy_upgrade_enabled',False),'tx_enabled':False,'mtx_enabled':False}
+        'legacy_upgrade_enabled':cfg.get('historical_legacy_upgrade_enabled',False),'tx_enabled':False,'mtx_enabled':cfg.get('historical_mtx_enabled') is True}
 
 def quota(state,calendar,cfg,now,usage,free_bytes,live_healthy=True,*,usage_at=None):
     if not live_healthy:return False,'live_capture_unhealthy'

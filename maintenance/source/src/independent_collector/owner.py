@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from collections import Counter,deque,namedtuple
 from datetime import datetime,timezone
 import threading,time,hashlib,importlib,importlib.metadata
-from .common import load,integer
+from .common import HISTORY_CONTRACTS,load,integer
 from .history_schema import snapshot_ticks,SnapshotFailure
 from .capture_lifecycle import prepare as prepare_capture,attach as attach_capture,finish as finish_capture, wait_for_writer_exit
 from .diagnostics import failure
@@ -305,7 +305,7 @@ class Owner:
             self.catalog_error=type(error).__name__
         else:self.catalog_error=None
         return {'requested':[list(k) for k in wanted],'actual_received':dict(self.channels)}
-    def ticks(self,day,authorization,check_dispatch=None,repair=None,estimated_bytes=None,minute=None,night_calendar=None,*,method='ticks',future):
+    def ticks(self,day,authorization,check_dispatch=None,repair=None,estimated_bytes=None,minute=None,night_calendar=None,contract='TMFR1',*,method='ticks',future):
         self.require_resources()
         if authorization.get('history_download_approved') is not True:raise RuntimeError('explicit_history_authorization_required')
         if self.usage_failed or not self.progress['usage_validated'] or not 0<=time.time()-self.usage_at<=90:raise RuntimeError('history_usage_unqualified')
@@ -317,7 +317,9 @@ class Owner:
             raise RuntimeError('history_remaining_traffic_reserve')
         if self.query_pending:raise RuntimeError('one_history_request_inflight')
         if check_dispatch is None:raise RuntimeError('history_reservation_cycle_guard_required')
-        code='TMFR1';kwargs={'query_type':self.sdk.TicksQueryType.AllDay}
+        if contract not in HISTORY_CONTRACTS.values() or contract!='TMFR1' and (repair or minute or method!='ticks'):
+            raise RuntimeError('history_contract_not_authorized')
+        code=contract;kwargs={'query_type':self.sdk.TicksQueryType.AllDay}
         if minute:
             import re
             from .capture.runtime import contract_info

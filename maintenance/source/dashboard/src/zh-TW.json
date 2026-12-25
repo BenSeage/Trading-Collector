@@ -379,6 +379,9 @@
     "history_cost_unverified": "下一筆成本待核對",
     "history_cost_exceeds_available": "下一筆預估成本超過預算",
     "waiting_off_market": "等待盤後執行",
+    "mtx_waits_for_tmf_traffic": "剩餘流量保留給 TMF，MTX 等下一個流量週期",
+    "mtx_repeated_failure": "MTX 連續三日下載失敗，已停止 MTX 下載",
+    "mtx_history_day_unfinished": "一日 MTX 歷史未能保存，已記錄且不重複下載",
     "quota_reset_horizon": "等待流量週期切換"
   },
   "labels": {

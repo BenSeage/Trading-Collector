@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from bisect import bisect_right
 import math
-from .common import TPE, integer
+from .common import TPE, history_product, integer
 
 SCHEMA_VERSION='hist_v2.0'
 FIELDS=('ts','close','volume','bid_price','bid_volume','ask_price','ask_volume','tick_type')
@@ -157,7 +157,7 @@ def validate_ticks(payload,meta,calendar):
           'RequiresOperatorReview':bool(review),'ReviewReasons':review,'FailureReason':';'.join(review) or None,
           'FirstTimestamp':columns['ts'][0],'LastTimestamp':columns['ts'][-1],'TimestampPrecision':'integer_ns',
           'LegalDuplicateRowsRetained':True,'EqualAdjacentTimestamps':sum(a==b for a,b in zip(columns['ts'],columns['ts'][1:])),
-          'SourceType':'HistoricalBackfill','ContractType':'R1','Product':'TMF','OfficialTradingDate':meta['requested_date'],
+          'SourceType':'HistoricalBackfill','ContractType':'R1','Product':history_product(meta.get('requested_contract')),'OfficialTradingDate':meta['requested_date'],
           'CivilDates':sorted(set(civil)),'LiveArrivalRateEligible':False,'ReceivedAt':None,'CallbackTimestamp':None}
     if closed:
         # OfficialTradingDate stays the ledger key of this request, as for every other response.

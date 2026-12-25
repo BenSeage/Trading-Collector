@@ -17,7 +17,7 @@ NOW=aware('2026-12-29T14:10:00+08:00')
 from independent_collector import history_budget
 # The live ledger has earlier whole-day answers to size the next one. This empty ledger needs one stand-in.
 from datetime import datetime
-history_budget.cost_samples=lambda requests:[('ticks',datetime(2026,12,24),None,5000000)]
+history_budget.cost_samples=lambda requests,product='TMF':[('ticks',datetime(2026,12,24),None,5000000)]
 
 class Bench(g.Bench):
     """Night trades in a closed run, then an active run that listens on the forecast day."""

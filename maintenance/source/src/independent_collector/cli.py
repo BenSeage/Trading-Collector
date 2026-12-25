@@ -114,7 +114,7 @@ def coverage(jobs,proposed=None,review_index=None,cfg=None,calendar=None,acquisi
             'complete_dates':len(complete),'complete_date_list':complete,'target_count':denominator,'coverage_percent':100*len(complete)/denominator if denominator else None,
             'coverage_denominator':'explicit approved calendar range; unknown if calendar prefix is absent','statuses':{s:sum(j['status']==s for j in jobs) for s in ('PENDING','DOWNLOADING','VALIDATED','PARTIAL','FAILED','NOT_AVAILABLE','NOT_APPLICABLE','UNKNOWN')},
             'row_counts_may_overlap':True,'counts_by_generation':{g:sum(r['DatasetGeneration']==g for r in rows) for g in ('legacy_v1','hist_v2')},
-            'daily_download_capacity':None,'ETA':None,'TX_history_enabled':False,'MTX_history_enabled':False}
+            'daily_download_capacity':None,'ETA':None,'TX_history_enabled':False,'MTX_history_enabled':(cfg or {}).get('historical_mtx_enabled') is True}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('operation',choices=('start','stop','status','history-status','history-pause','history-resume','history-plan','coverage','history-minutes','history-observations','validate','storage-status','history-review','calendar-review','policy-status','policy-revoke'))

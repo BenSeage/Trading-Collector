@@ -11,6 +11,11 @@ MARKET_LIMITS = {'ticks': 10, 'kbars': 270}
 RECENT_SESSIONS = 3
 RESPONSE_OVERHEAD = 4096  # Existing model, not a fixed safety reserve.
 USAGE_MAX_AGE = 90
+# Traffic MTX must leave untouched so that TMF's daily answer and its repairs always fit.
+# The largest TMF reservation up to 2026-12-25 was 118 MiB.
+TMF_HEADROOM = 128 * 1024**2
+MTX_FAILURE_STOP = 3  # each date is asked once, so a systematic fault must not use up every date
+MTX_FIRST_ESTIMATE = 64 * 1024**2  # until MTX has a measured answer of its own
 OBSERVATION_LIMIT = 68  # periodic 60 s + usage timeout 3 s + scheduler 5 s
 
 
@@ -134,10 +139,10 @@ def counts(requests, now, cycle, session):
             'market_limits': MARKET_LIMITS}
 
 
-def cost_samples(requests):
+def cost_samples(requests, product='TMF'):
     samples=[]
     for row in requests:
-        if row['state']!='VALIDATED' or not row.get('usage_after'):
+        if row.get('product','TMF')!=product or row['state']!='VALIDATED' or not row.get('usage_after'):
             continue
         before,after=(json.loads(row[key] or '{}') for key in ('usage_before','usage_after'))
         if not traffic(before) or not traffic(after) or before['limit_bytes']!=after['limit_bytes']:
@@ -195,8 +200,27 @@ def estimate(job, samples):
     return baseline + empirical if night else max(baseline or 0, empirical)
 
 
+def mtx_progress(requests, dates, uncertain=()):
+    """Counted from the request ledger, so nothing else has to agree with it. Six closed nights are asked
+    under a civil date and some dates are unconfirmed. They are fetched, but not counted as trading days."""
+    from .closed_nights import NIGHTS
+    days = [d for d in dates if d not in NIGHTS and d not in uncertain]
+    asked = {r['day']: r for r in requests if r.get('product') == 'MTX' and r['state'] != 'NOT_DISPATCHED'}
+    latest = [r['state'] for r in asked.values()][-MTX_FAILURE_STOP:]
+    counted = [asked[d] for d in days if d in asked]
+    done = [r for r in counted if r.get('publication_state') == 'COMMITTED']
+    return {'product': 'MTX', 'target_days': len(days), 'saved_days': len(done),
+            'partial_days': sum(r.get('validation_status') == 'PARTIAL' for r in done),
+            'failed_days': sum(r['state'] in ('FAILED', 'UNKNOWN') and r.get('publication_state') != 'COMMITTED' for r in counted),
+            'stopped': latest == ['FAILED'] * MTX_FAILURE_STOP,
+            'queued_days': sum(d not in asked for d in dates),
+            'first_day': min(days, default=None), 'last_day': max(days, default=None),
+            'oldest_saved': min((r['day'] for r in done), default=None),
+            'newest_saved': max((r['day'] for r in done), default=None)}
+
+
 def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, context):
-    from .schedule import plan
+    from .schedule import mtx_plan, plan
     from .state import history_work_key
 
     state, window_reason = market_scope(calendar, cfg, now)
@@ -255,6 +279,9 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
     planned.extend(context.get('minute_jobs', ()))
     before_fence=len(planned)
     planned = [j for j in planned if history_work_key(j['day'],repair=j.get('repair'),minute=j.get('minute')) not in blocked_work]
+    following = mtx_plan(calendar, cfg, now)
+    mtx = mtx_progress(requests, [j['day'] for j in following], calendar.value.get('quarantined_dates', ())) if following else None
+    following = [j for j in following if history_work_key(j['day'],product='MTX') not in blocked_work]
     planned.sort(key=lambda j:(j['priority'],-int(j['day'].replace('-',''))))
     recent = set(calendar.completed(now)[-RECENT_SESSIONS:])
     candidates = [j for j in planned if (not j.get('repair') or j['repair']['query_type'] == 'AllDay' or
@@ -264,19 +291,25 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
                   and not r.get('market_day') for r in requests if r['state']!='NOT_DISPATCHED')
     if not live and past_work % 8 == 7:
         candidates.sort(key=lambda j: (j['priority'] < 4, j['priority']))
+    # MTX only fills time TMF leaves over: never while a session is open, never past waiting TMF work.
+    turn = bool(not live and not planned and following and not mtx['stopped'])
+    if turn:
+        candidates = following
     # A proved gap in the open session can run as soon as its right-hand overlap is
     # captured. Never ask for the still-forming tail of the market.
     if context.get('coverage_startup_pending') and live and not candidates:
         reasons.append('coverage_startup_pending')
-    ready = [j for j in candidates if history_work_key(j['day'],repair=j.get('repair'),minute=j.get('minute')) not in cooling]
+    ready = [j for j in candidates if history_work_key(j['day'],product=j['product'],repair=j.get('repair'),minute=j.get('minute')) not in cooling]
     cooling_count=len(candidates)-len(ready)
     if candidates and not ready:
         reasons.append('history_local_retry_wait')
     elif not candidates:
-        reasons.append('waiting_off_market' if planned and live else 'no_eligible_TMF_date')
+        reasons.append('mtx_repeated_failure' if following and mtx['stopped'] and not planned and not live else 'waiting_off_market' if (planned or following) and live else 'no_eligible_TMF_date')
     candidates = ready
-    samples = cost_samples(requests) if candidates else []
+    samples = cost_samples(requests, 'MTX' if turn else 'TMF') if candidates else []
     estimated = [(j, estimate(j, samples)) for j in candidates]
+    if turn:
+        estimated = [(j, cost or MTX_FIRST_ESTIMATE) for j, cost in estimated]
     allowed = [(j, cost) for j, cost in estimated if not live or
                limits['market_requests'][j.get('method','ticks')] < MARKET_LIMITS[j.get('method','ticks')]]
     if candidates and not allowed:
@@ -284,9 +317,15 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
     if allowed and all(cost is None for _, cost in allowed):
         reasons.append('history_cost_unverified')
     usable=budget and budget['dispatchable_bytes']
+    available=budget and budget['available_bytes']
+    if turn and budget:
+        available=max(0,available-TMF_HEADROOM)
+        usable=None if usable is None else max(0,usable-TMF_HEADROOM)
     fits = [(j, cost) for j, cost in allowed if cost is not None and usable is not None and cost <= usable]
-    if not fits and usable is not None and budget['available_bytes'] and any(cost is not None for _, cost in allowed):
-        if any(cost is not None and cost <= budget['available_bytes'] for _, cost in allowed):
+    if turn and not fits and usable is not None and all(cost > available for _, cost in allowed):
+        reasons.append('mtx_waits_for_tmf_traffic')
+    elif not fits and usable is not None and budget['available_bytes'] and any(cost is not None for _, cost in allowed):
+        if any(cost is not None and cost <= available for _, cost in allowed):
             if budget['unsettled_estimate_bytes'] is not None:
                 reasons.append('history_unsettled_estimates')
         else:
@@ -305,7 +344,7 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
             'blocking_reasons': reasons, 'current_quota_cycle': cycle, 'next_expected_quota_reset': next_reset(calendar, now),
             'traffic': budget, 'query_counts': limits, 'next_estimated_cost_bytes': cost,
             'next_candidate': candidate, 'next_candidate_trading_date': candidate['date'] if candidate else None,
-            'next_candidate_kind': candidate['kind'] if candidate else None, 'queued_jobs': len(planned),
+            'next_candidate_kind': candidate['kind'] if candidate else None, 'queued_jobs': len(planned), 'mtx_history': mtx,
             'resource_capacity_action': context.get('resource_capacity_action'),
             'next_eligible_historical_window': state['window'], 'check_interval_seconds': 5,
             'estimate_is_conditional': True, '_candidate': selected}

@@ -1,7 +1,7 @@
 """SDK-free hist_v2 Raw/Parquet write, readback and recoverable publication."""
 from pathlib import Path
 import json,os,hashlib,math,time
-from .common import Calendar,file_sha,atomic,load,stamp,digest
+from .common import Calendar,file_sha,atomic,load,stamp,digest,history_product
 from .history_schema import FIELDS,SCHEMA_VERSION,TickContentError,validate_ticks,quote_quality,field_types
 
 def _deps(dependencies):
@@ -33,7 +33,7 @@ def _failed(folder,payload,meta,error,raw_state=None,boundary=None,*,verified=Fa
     domain=('preservation' if raw_state is None else 'temporal' if str(error) in ('source_time_order_decreased','invalid_integer_timestamp','official_day_unverified','unverified_timestamp_semantics') else 'readback' if 'readback' in str(error) or 'Parquet_' in str(error) else 'schema')
     v={'status':'FAILED','DatasetGeneration':'hist_v2','SchemaVersion':SCHEMA_VERSION,'FailureDomain':domain,
        'RowCount':n or 0,'TradeObserved':bool(n and isinstance(payload,dict) and isinstance(payload.get('close'),(list,tuple)) and isinstance(payload.get('volume'),(list,tuple))),
-       'FullEightFieldsAcquired':False,'SourceType':'HistoricalBackfill','ContractType':'R1','Product':'TMF',
+       'FullEightFieldsAcquired':False,'SourceType':'HistoricalBackfill','ContractType':'R1','Product':history_product(meta.get('requested_contract')),
        'OfficialTradingDate':meta.get('requested_date'),'TradingDateSemantics':'REQUESTED_DATE_PAYLOAD_NOT_QUALIFIED','path':str(folder.resolve()),
        'FileIntegrity':'RAW_RETAINED_NOT_PUBLISHED' if raw_state else 'INCOMPLETE',
        'SchemaIntegrity':'FAILED' if domain=='schema' else 'NOT_VERIFIED',
@@ -242,7 +242,7 @@ def stage(root,request_id,payload,meta,calendar_value,max_bytes=268435456,depend
         if night and ok:info['SourceCompleteness']='VERIFIED_CLOSED_NIGHT' if proof.get('total_verified',True) else 'CLOSED_NIGHT_TOTAL_UNVERIFIED'
         final=Path(root)/'TMF/actual'/code/day[:4]/day[5:7]/day/request_id
     else:
-        final=Path(root)/'TMF/R1'/day[:4]/day[5:7]/day/request_id
+        final=Path(root)/info['Product']/'R1'/day[:4]/day[5:7]/day/request_id
     m={**meta,**info,'request_id':request_id,'DownloadedAt':stamp(),'FetchedAt':meta.get('fetched_at'),
        'SourceSHA256':meta.get('SourceSHA256'),'raw_response_sha256':raw_state['sha256'],'RawCompleteSDKExport':True,
        'RawEncoding':'SDK_decoded_JSON; Python_nonfinite_extensions_when_present; not_wire_bytes',
@@ -267,7 +267,7 @@ def verify_files(folder,m):
 def publish(m,root):
     root=Path(root).resolve();src=Path(m['stage']);final=Path(m['final'])
     minute=m.get('MinuteBarPlan')
-    target=root/('TMF/minute' if minute else 'TMF/actual' if m.get('GapRepairPlan') else 'TMF/R1')
+    target=root/('TMF/minute' if minute else 'TMF/actual' if m.get('GapRepairPlan') else history_product(m.get('requested_contract'))+'/R1')
     if not src.resolve().is_relative_to(root/'.staging') or not final.resolve().is_relative_to(target):raise ValueError('publication_outside_owned_root')
     if m.get('GapRepairPlan'):
         plan=m['GapRepairPlan'];day=plan['day']

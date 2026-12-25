@@ -11,12 +11,12 @@ HISTORY_JOINS = """FROM requests r LEFT JOIN history_dispatch d ON d.request_id=
     LEFT JOIN gap_repair_requests g ON g.request_id=r.id"""
 
 
-def history_work_key(day, *, repair=None, minute=None):
+def history_work_key(day, *, product='TMF', repair=None, minute=None):
     if minute:
         return 'minute:' + canonical(minute).decode()
     if repair:
         return 'range:' + repair['id']
-    return 'all_day:TMF:' + day
+    return 'all_day:' + product + ':' + day
 
 
 class State:
@@ -277,23 +277,23 @@ class State:
             LEFT JOIN history_budget_observations b ON b.request_id=r.id
             LEFT JOIN publication p ON p.id=r.id ORDER BY r.at""")
         return [dict(row,contract_verified={'false':False,'true':True}.get(row['contract_verified'])) for row in rows]
-    def reserve(self,r,day,cycle,reserved,usage,now,*,repair=None,method=None,minute=None):
+    def reserve(self,r,day,cycle,reserved,usage,now,*,repair=None,method=None,minute=None,product='TMF'):
         with self.transaction():
             if self.db.execute("SELECT 1 FROM requests WHERE state IN ('INFLIGHT','UNKNOWN') LIMIT 1").fetchone():raise RuntimeError('history_inflight_or_unknown')
-            key=history_work_key(day,repair=repair,minute=minute)
+            key=history_work_key(day,product=product,repair=repair,minute=minute)
             if method and self.db.execute(f"""SELECT 1 {HISTORY_JOINS} WHERE ({WORK_KEY_SQL})=?
                 AND (r.state!='NOT_DISPATCHED' OR d.request_id IS NULL OR d.dispatched_at IS NOT NULL
                     OR d.sdk_entered_at IS NOT NULL OR d.response_at IS NOT NULL OR COALESCE(d.local_retry_at,0)>?) LIMIT 1""",(key,now)).fetchone():
                 raise RuntimeError('history_work_already_claimed_or_waiting')
             if repair and not method and self.db.execute('SELECT 1 FROM gap_repair_requests WHERE gap_id=?',(repair['id'],)).fetchone():
                 raise sqlite3.IntegrityError('history_gap_already_claimed')
-            self.db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?,?)',(r,'TMF',day,cycle,now,reserved,'INFLIGHT',canonical(usage).decode(),None,None))
+            self.db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?,?)',(r,product,day,cycle,now,reserved,'INFLIGHT',canonical(usage).decode(),None,None))
             if method:
                 self.db.execute('INSERT INTO history_dispatch(request_id,method,minute_plan,work_key) VALUES(?,?,?,?)',
                                 (r,method,canonical(minute).decode() if minute else None,key))
             if repair:
                 self.db.execute('INSERT INTO gap_repair_requests VALUES(?,?,?)',(r,repair['id'],canonical(repair).decode()))
-            elif not minute:
+            elif not minute and product=='TMF':  # jobs is the TMF day ledger. MTX days live in requests.
                 self.ensure(day)
                 if not method:
                     self.db.execute("UPDATE jobs SET status='DOWNLOADING',attempts=attempts+1 WHERE product='TMF' AND day=?",(day,))
@@ -332,7 +332,7 @@ class State:
             SET sdk_entered_at=COALESCE(sdk_entered_at,?),response_at=COALESCE(response_at,?)
             WHERE request_id=? AND dispatched_at IS NOT NULL""",(entry_at,response_at,r))
     def fail(self,r,reason,now,backoff,retries,unknown=False,review=None,failure_manifest=None,*,verified_failure=None):
-        row=self.db.execute('SELECT day FROM requests WHERE id=?',(r,)).fetchone();day=row['day']
+        row=self.db.execute('SELECT product,day,state FROM requests WHERE id=?',(r,)).fetchone();day=row['day']
         # A matching terminal validation failure is budget evidence only. A
         # PREPARED publication or an unknown SDK call stays blocked.
         def completed_failure():
@@ -359,6 +359,16 @@ class State:
                 self.evidence('gap_repair_unclosed',{'request_id':r,'reason':reason,'review':review,'failure_manifest':failure_manifest})
                 settle()
             return
+        if row['product']!='TMF':
+            # One MTX date fails alone: no TMF day, no hold on other history, no second request.
+            unknown=unknown or row['state']=='UNKNOWN'
+            with self.transaction():
+                if row['state']!='UNKNOWN':
+                    self.db.execute('UPDATE requests SET state=?,reason=? WHERE id=?',('UNKNOWN' if unknown else 'FAILED',reason,r))
+                self.evidence('mtx_history_unfinished',{'request_id':r,'day':day,'reason':reason,'review':review,
+                    'detail':(failure_manifest or {}).get('reason'),'redownload':False})
+                settle()
+            return not unknown
         with self.transaction():
             job=self.db.execute("SELECT attempts,status,acquired FROM jobs WHERE product='TMF' AND day=?",(day,)).fetchone()
             attempts=job['attempts']
@@ -386,7 +396,7 @@ class State:
         self.db.execute("INSERT INTO publication VALUES(?,?,'PREPARED',?)",(r,day,canonical(manifest).decode()))
     def commit_publication(self,r,usage):
         with self.transaction():
-            row=self.db.execute("""SELECT p.day,p.manifest,r.state,r.usage_after,d.dispatched_at,
+            row=self.db.execute("""SELECT p.day,p.manifest,r.product,r.state,r.usage_after,d.dispatched_at,
                                   d.sdk_entered_at,d.response_at
                 FROM publication p JOIN requests r ON r.id=p.id AND r.day=p.day
                 LEFT JOIN history_dispatch d ON d.request_id=r.id
@@ -424,6 +434,10 @@ class State:
                 return
             self.db.execute("UPDATE publication SET state='COMMITTED' WHERE id=?",(r,))
             self.db.execute('UPDATE requests SET state=?,usage_after=? WHERE id=?',('VALIDATED',canonical(usage).decode(),r))
+            if row['product']!='TMF':
+                if m.get('Product')!=row['product']:raise ValueError('history_publication_product')
+                self._observe_completed(r)
+                return
             self.db.execute("UPDATE jobs SET acquired=1,status=?,manifest=?,reason=? WHERE product='TMF' AND day=?",(m['ValidationStatus'],canonical(m).decode(),m.get('FailureReason'),row['day']))
             self._observe_completed(r)
             if m.get('RequiresOperatorReview'):
