@@ -4,6 +4,8 @@
 
 **12/24 夜盤**：AllDay request `ea7bb835105c42a3b73de6445a977121` 已取回並保存，帳本狀態維持 `FAILED` 與待審，不重查、不改寫。Trading Engine 於 08:16 自行修正，08:17 發布該盤（由另一討論串唯讀確認）。
 
+**休市唯讀核對**（2026-12-25 12:16 至 12:25）：r063、r066 封存重做均成功，r063 的 C 槽原始檔已於 11:19 依政策自動釋放，D 槽封存檔仍在。TMF 12/24 夜盤兩段缺口已補回，MTX、TX 未補。r068、r069、r070 停止後均無殘留 WAL。T18 至 T20 完成。另發現封存目前判為暫停，見 [T32](TASKS.md)。未啟停、登入、改排程或重做。編輯前 HEAD 與上游均為 `d044049e26299fd06ad501d1b98b6733b44b3340d686e8d1fa7e6bab2bdf84de`。
+
 **歷史進度 97%**（2026-12-25 12:20 更新）：剩下 15 日均已下載，處理結果做在未安裝的 r062，後續版本漏帶。r073 已離線修正，副本驗證 587／587 日，見 [紀錄](../maintenance/records/hist73_20261225_001/README.md)、[T31](TASKS.md)。r073 未定案、未部署：r072 正在另一討論串改版，下段的 r072 雜湊將被取代，完成後 r073 須重新套用與測試。`maintenance/source` 目前為原 r072。編輯前 HEAD 與上游均為 `d12a6f30096f283ebc4a734ce6d417e3b06dd2f1d64f86243681964900cbbd6a`。
 
 **r072**：夜盤逐筆與交易日曆都改以永豐為準，不再連線期交所，見 [D21](DECISIONS.md)、[D22](DECISIONS.md)、[T27](TASKS.md)。08:25 記錄的 Source `1ee5c408…` 已由此版取代。Source `fe139bd5a13e05ff6b9b29f72c905a953e38ca2186cce3ac7f093bf56747df08`，Dashboard Build `90646c65af364e28572c22922d4cbf41d4b8d589114b561066355c674e10a669`，Retention Policy `ec1051cf8f41f7a3dcf5c256209c7fbf358f7994e989b3a99ab25ca01609528d`，槽收據 `30219bcf944e73990e1047bae97dc6a2667c61cdd4e193a58a7e329e97bbfc0a`。隔離測試 tail72 40、day72 25、cal71 4、tick70 13、gap69 16、fix65 29、night66 30、archive68 31、UI 40 項通過，切換演練 148 項通過。真實資料核對見 [day72 紀錄](../maintenance/records/day72_20261225_001/README.md)。編輯前 HEAD 與上游為 `d378b54a1c618068e528e2f8ac3e6601f18f316761e9db5983ee61ebadad0af4`。下一個安全動作：等 Trading Engine 支援新格式後請示 r072 部署，並於 12/28 08:45 確認三商品 Tick 實收。
