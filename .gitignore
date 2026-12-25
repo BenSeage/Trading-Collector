@@ -156,6 +156,11 @@
 !/maintenance/records/switch71_20261225_001/run_tests.py
 !/maintenance/records/switch71_20261225_001/stub_owner.py
 !/maintenance/records/switch71_20261225_001/test_tasks.ps1
+!/maintenance/records/hist73_20261225_001/
+/maintenance/records/hist73_20261225_001/*
+!/maintenance/records/hist73_20261225_001/README.md
+!/maintenance/records/hist73_20261225_001/run_tests.py
+!/maintenance/records/hist73_20261225_001/read_time.py
 !/maintenance/records/tail72_20261225_001/
 /maintenance/records/tail72_20261225_001/*
 !/maintenance/records/tail72_20261225_001/README.md
