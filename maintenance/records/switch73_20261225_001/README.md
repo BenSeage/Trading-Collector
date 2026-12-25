@@ -5,6 +5,7 @@
 - 設定內容不變。允許不同的模組比 r072 多出 `boundary`、`cli`、`dashboard`、`joined_night`、`processed_eight`、`review_index`、`state`，以及 `policies/processed15` 的固定檔案。
 - **部署前提**：支援新格式的 Trading Engine 已安裝並讀回，且使用者核准。須在休市時段執行，結束時間距下次開盤至少 30 分鐘。
 - 2026-12-25 13:20 對現役執行唯讀 `check`，唯一阻擋是 `final_approval_missing`。
+- 2026-12-25 15:33 Trading Engine 專案回報新版 `p008-ticks-20261225_002` 已安裝並讀回，支援 r072 與 r073（本專案未自行核對）。15:37 對現役重跑唯讀 `check`，唯一阻擋仍是 `final_approval_missing`。已請使用者核准，提出的最晚完成時間為 12/28 08:15，尚未收到答覆，未部署。
 
 ## 退回限制，請求核准時須寫明
 
