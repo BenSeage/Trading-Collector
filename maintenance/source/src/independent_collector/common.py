@@ -107,6 +107,10 @@ def validate_config(c):
     if c['timezone']!='Asia/Taipei' or c['historical_priority_mode']!='strict' or c['historical_primary_product']!='TMF' or c['historical_contract_type']!='R1':raise ValueError('strict_TMF_configuration_required')
     products=['TMF','MTX'] if c['historical_mtx_enabled'] is True and c.get('history_accounting')=='usage_dynamic_v2' else ['TMF']
     if c['historical_products_enabled']!=products or c['historical_tx_enabled'] or c['historical_mtx_enabled'] not in (False,True) or c['historical_mtx_enabled'] and products==['TMF'] or c['allow_other_products_before_tmf_completion']:raise ValueError('other_products_require_separate_implementation_and_authorization')
+    floor=c.get('historical_mtx_floor_date')
+    if floor is not None:
+        from .older_days import FIRST_FIXED_HOURS
+        if c['historical_mtx_enabled'] is not True or type(floor) is not str or datetime.fromisoformat(floor).date().isoformat()!=floor or not FIRST_FIXED_HOURS<=floor<c['backfill_start_date']:raise ValueError('historical_mtx_floor_date')
     if sorted(c['live_products'])!=['MTX','TMF','TX'] or sorted(c['live_channels']) not in (['Tick'],['BidAsk','Tick']) or c['historical_max_inflight']!=1:raise ValueError('live_channels_and_single_history_required')
     if set(c['live_contracts'])!={'TMF','TX','MTX'}:raise ValueError('three_live_contracts_required')
     import re

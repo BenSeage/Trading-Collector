@@ -35,6 +35,10 @@ def mtx_plan(calendar,cfg,now):
     return [{'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':d,'priority':9,
              'priority_name':'mtx_after_tmf','target_generation':'hist_v2'} for d in sorted(set(dates),reverse=True)]
 
+def mtx_older_job(day):
+    return {'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':day,'priority':9,
+            'priority_name':'mtx_before_calendar','target_generation':'hist_v2'}
+
 def plan(calendar,jobs,cfg,now,repairs=()):
     import json
     begin=cfg.get('backfill_start_date')

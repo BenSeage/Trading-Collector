@@ -204,9 +204,10 @@ def mtx_progress(requests, dates, uncertain=()):
     """Counted from the request ledger, so nothing else has to agree with it. Six closed nights are asked
     under a civil date and some dates are unconfirmed. They are fetched, but not counted as trading days."""
     from .closed_nights import NIGHTS
+    from .older_days import CLOSED
     days = [d for d in dates if d not in NIGHTS and d not in uncertain]
     asked = {r['day']: r for r in requests if r.get('product') == 'MTX' and r['state'] != 'NOT_DISPATCHED'}
-    latest = [r['state'] for r in asked.values()][-MTX_FAILURE_STOP:]
+    latest = [r['state'] for r in asked.values() if r.get('reason') != CLOSED][-MTX_FAILURE_STOP:]
     counted = [asked[d] for d in days if d in asked]
     done = [r for r in counted if r.get('publication_state') == 'COMMITTED']
     return {'product': 'MTX', 'target_days': len(days), 'saved_days': len(done),
@@ -220,7 +221,8 @@ def mtx_progress(requests, dates, uncertain=()):
 
 
 def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, context):
-    from .schedule import mtx_plan, plan
+    from .older_days import progress as older_progress
+    from .schedule import mtx_older_job, mtx_plan, plan
     from .state import history_work_key
 
     state, window_reason = market_scope(calendar, cfg, now)
@@ -282,6 +284,10 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
     following = mtx_plan(calendar, cfg, now)
     mtx = mtx_progress(requests, [j['day'] for j in following], calendar.value.get('quarantined_dates', ())) if following else None
     following = [j for j in following if history_work_key(j['day'],product='MTX') not in blocked_work]
+    if mtx:
+        # One weekday at a time: its answer decides whether an older one is asked at all.
+        mtx['older'] = older_progress(cfg, requests)
+        if not following and mtx['older'] and mtx['older']['next_day']:following = [mtx_older_job(mtx['older']['next_day'])]
     planned.sort(key=lambda j:(j['priority'],-int(j['day'].replace('-',''))))
     recent = set(calendar.completed(now)[-RECENT_SESSIONS:])
     candidates = [j for j in planned if (not j.get('repair') or j['repair']['query_type'] == 'AllDay' or

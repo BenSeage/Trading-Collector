@@ -20,6 +20,7 @@ from independent_collector.common import aware,canonical,digest,validate_config
 from independent_collector.state import State
 TPE=timezone(timedelta(hours=8));NOW=aware('2026-12-25T12:00:00+08:00')  # Friday holiday, market closed
 CFG=json.loads((R/'operations/LONG_TERM_CONFIG.TEMPLATE.json').read_bytes())
+if __name__=='__main__':CFG.pop('historical_mtx_floor_date',None)  # r075: days before 2024-07-29 have their own tests, older75
 
 def view(path):
     """What Dashboard, CLI and scheduler read, without the parts that name MTX itself."""
@@ -257,6 +258,9 @@ def real_ledger():
             out.execute(sql)
             if name in ('evidence','capture_coverage_index'):continue
             cur=src.execute(f'SELECT * FROM "{name}"');out.executemany(f'INSERT INTO "{name}" VALUES({",".join("?"*len(cur.description))})',cur)
+        # MTX is live since r074. Start from the TMF part, as these checks assume.
+        for t,k in (('history_dispatch','request_id'),('history_budget_observations','request_id'),('publication','id')):out.execute(f"DELETE FROM {t} WHERE {k} IN (SELECT id FROM requests WHERE product!='TMF')")
+        out.execute("DELETE FROM requests WHERE product!='TMF'")
         for sql in later:out.execute(sql)
         out.commit()
     full=T/'full.sqlite3';shutil.copyfile(base,full)

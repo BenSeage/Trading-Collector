@@ -36,6 +36,7 @@ def answer(day):
     with (folder/'raw.json.zst').open('rb') as z:raw=json.loads(zs.ZstdDecompressor().stream_reader(z).read())
     value=json.loads((M/'calendar/versions'/m['CalendarSHA256']/'calendar.json').read_bytes())
     return {k:raw[k] for k in FIELDS},json.loads((folder/'request.json').read_bytes()),value
+# Any closed run from before the night will do. R066 has moved to the D archive, so later runs use R061.
 RUN={p.name.split('_')[1]:str(p/'capture.sqlite3') for p in (ROOT/'live').glob('IMDC_R0*') if (p/'capture.sqlite3').is_file() and '_g1' not in p.name}
 ACTIVE=RUN['R071']
 CFG={'metadata_root':str(M),'historical_storage_root':'D:/market-data-independent/historical_hist_v2','live_storage_root':str(ROOT/'live'),
@@ -60,12 +61,12 @@ def broken(path,root):
     if 'R067' in str(path):raise ValueError('archive_binding_mismatch')
     return gone(path,root)
 payload28,request28,value28=answer('2026-12-28');cal28=Calendar(value28)
-seen=scan(cal28,'2026-12-25T07:55:00+08:00',['R066'])
+seen=scan(cal28,'2026-12-25T07:55:00+08:00',['R066' if 'R066' in RUN else 'R061'])
 (row,),(only,)=nights(seen,'2026-12-28')
 check('night_without_any_run_is_planned',(row['wait_reason'],only['reference'],only['contract'],only['month'])==
       ('waiting_history_eligibility',dict(basis=ONLY,volume=0,close_observed=False,spans=[]),'TMFA7','202701'),row['wait_reason'])
 gap_coverage._archive=broken
-try:seen=scan(cal28,'2026-12-25T07:55:00+08:00',['R067','R066'])
+try:seen=scan(cal28,'2026-12-25T07:55:00+08:00',['R067','R066' if 'R066' in RUN else 'R061'])
 finally:gap_coverage._archive=gone
 check('unread_run_is_never_reported_as_silence',nights(seen,'2026-12-28')==([],[]) and any('R067' in str(r.get('source')) for r in seen['source_review']),seen['source_review'])
 sessions=gap_coverage.session_scope(cal28,aware('2026-12-25T07:55:00+08:00'));night=next(i for i,s in enumerate(sessions) if s['kind']=='night')

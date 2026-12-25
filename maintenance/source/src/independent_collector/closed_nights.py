@@ -25,7 +25,7 @@ def planned(civil):
 
 def scope(calendar, civil):
     """The same night, only when the given calendar agrees exactly."""
-    night = planned(civil)
+    night = calendar.value.get('ClosedNight') or planned(civil)
     found = [s for s in calendar.sessions if (s['trading_date'], s['kind']) == (night['day'], 'night')]
     if (len(found) != 1 or any(found[0][k] != night[k] for k in ('start', 'end'))
             or civil in calendar.dates or night['day'] in calendar.value.get('quarantined_dates', [])):

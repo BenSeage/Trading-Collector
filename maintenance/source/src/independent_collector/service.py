@@ -8,6 +8,7 @@ from . import VERSION
 from .relocation import capture_path
 from .common import HISTORY_CONTRACTS,load,atomic,canonical,digest,file_sha,stamp,aware,calendar_from_config,validate_config,integer
 from .historical_calendar import for_request
+from .older_days import CLOSED,EMPTY,day_calendar,is_older
 from .closed_nights import NIGHTS as CLOSED_NIGHTS, planned as closed_night
 from .state import State
 from .schedule import plan,quota,eligibility
@@ -391,7 +392,8 @@ class Service:
                         self.diagnose(ValueError('history_failure_receipt_changed'),'history_failure_receipt_read')
                         failure=proof=None
                 lost=dynamic and not uncertain and not failure_path.exists()
-                isolated=s.fail(r,'history_validation_or_publication_failed',now.timestamp(),c['historical_retry_backoff'],0,
+                closed=bool(proof and failure['reason']==EMPTY and is_older(c,self.current_product,failure['request']['requested_date']))
+                isolated=s.fail(r,CLOSED if closed else 'history_validation_or_publication_failed',now.timestamp(),c['historical_retry_backoff'],0,
                                 unknown=uncertain,review=None if lost else 'validation_or_publication_boundary',
                                 failure_manifest=failure,verified_failure=proof)
                 # No general resume: manual pauses and independent safety holds survive completion.
@@ -442,7 +444,9 @@ class Service:
                     else:self.paused=True
                 s.evidence('shared_usage_delta',{'request_id':r,'delta':delta,'attribution':'shared_person_usage_not_exact_request_cost'})
                 # Account usage may include other applications. Preserve the request's own planned reservation.
-                data_calendar=self.calendar if self.current_repair or self.current_minute else for_request(c,day,self.calendar)
+                data_calendar=self.calendar if self.current_repair or self.current_minute else for_request(c,day,self.calendar,self.current_product)
+                older=is_older(c,self.current_product,day)
+                if older:data_calendar=day_calendar(day,payload.get('ts') or () if isinstance(payload,dict) else (),s.history_requests())
                 meta={'requested_contract':HISTORY_CONTRACTS[self.current_product],'requested_date':day,'requested_query_type':'AllDay','resolved_contract_at_request':self.owner.capture.contracts,
                       'actual_contract_code':None,'actual_delivery_month':None,'contract_verified':False,'contract_type':'R1','SDKVersion':'1.8.0','source':'Shioaji_HistoricalTicks',
                       'timestamp_semantics':'Taipei_naive_epoch_ns','timestamp_semantics_qualification':'SDK_contract_and_existing_reader_not_real_market_validated','request_id':r,
@@ -452,6 +456,9 @@ class Service:
                     repair=self.current_repair
                     meta.update(requested_contract=repair['contract'],requested_query_type=repair['query_type'],
                                 GapRepairPlan=repair,contract_type='ACTUAL_MONTH_NIGHT' if repair['query_type']=='AllDay' else 'ACTUAL_MONTH_RANGE')
+                elif older:
+                    meta['SessionHours']=data_calendar.value
+                    if 'ClosedNight' in data_calendar.value:meta['ClosedNightScope']=data_calendar.value['ClosedNight']
                 elif not self.current_minute and day in CLOSED_NIGHTS:
                     meta['ClosedNightScope']=closed_night(day)
                 if self.current_minute:
@@ -569,8 +576,8 @@ class Service:
         day=candidate['day'];r=uuid.uuid4().hex
         repair=candidate.get('repair');minute=candidate.get('minute')
         night=repair and repair['query_type']=='AllDay'
-        data_calendar=self.calendar if repair or minute else for_request(c,day,self.calendar)
         product=candidate['product']
+        data_calendar=self.calendar if repair or minute else for_request(c,day,self.calendar,product)
         s.reserve(r,day,cycle,reserved,usage,now.timestamp(),product=product,repair=repair,
                   method=candidate.get('method','ticks') if dynamic else None,minute=minute)
         s.evidence('history_request_calendar',{'request_id':r,'CalendarSHA256':getattr(data_calendar,'sha256',digest(data_calendar.value)),'CalendarVersion':data_calendar.version,'before_SDK':True})

@@ -17,7 +17,10 @@ def archive(pin):
     cal.sha256 = PIN
     return cal
 
-def for_request(cfg, day, live):
+def for_request(cfg, day, live, product='TMF'):
+    from .older_days import day_calendar, is_older
+    if is_older(cfg, product, day):
+        return day_calendar(day)
     if int(day[:4]) in YEARS:
         cal = archive(cfg.get('tmf_historical_calendar_sha256'))
         if cal is not None:

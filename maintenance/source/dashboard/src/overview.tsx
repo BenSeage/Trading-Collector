@@ -120,16 +120,16 @@ function RateChart({ series }: { series: Data[] }) {
 
 function historyActivity(s: Data, now: number): { tone: Tone; state: string; detail: string } {
     const q = s.historical_scheduler ?? {}, h = s.health ?? {}, left = q.queued_jobs, window = s.history?.next_window;
-    const mtx = q.mtx_history, rest = mtx && !mtx.stopped ? mtx.queued_days : 0;
-    if (h.history_pending && q.current_work?.product === 'MTX') return { tone: 'ok', state: '下載中', detail: `MTX，還有 ${count(rest)} 日` };
+    const mtx = q.mtx_history, rest = mtx && !mtx.stopped ? mtx.queued_days : 0, next = mtx && !mtx.stopped ? mtx.older?.next_day : null;
+    if (h.history_pending && q.current_work?.product === 'MTX') return { tone: 'ok', state: '下載中', detail: rest || !next ? `MTX，還有 ${count(rest)} 日` : `MTX，往前補到 ${q.current_work.date}` };
     if (h.history_pending) return { tone: 'ok', state: '下載中', detail: typeof left === 'number' ? `待補 ${count(left)} 筆` : '等待券商回覆' };
     if (h.history_processing) return { tone: 'ok', state: '核對中', detail: '已下載，正在存檔並核對' };
     if (h.history_paused) return { tone: 'warn', state: '已暫停', detail: '可從右上角「控制」恢復' };
-    if (left === 0 && !rest) return { tone: 'wait', state: '沒有待補', detail: '有新的缺口會自動排入' };
+    if (left === 0 && !rest && !next) return { tone: 'wait', state: '沒有待補', detail: '有新的缺口會自動排入' };
     if (typeof left !== 'number') return { tone: 'wait', state: unknown, detail: '等待排程判定' };
     const start = window ? Date.parse(window.start) : NaN;
     const when = start > now ? `最快 ${dayOf(start) === dayOf(now) ? '今天' : dayOf(start).slice(5).replace('-', '/')} ${clock(start)} 開始` : reasonText(q.execution_state);
-    return { tone: 'wait', state: '等待中', detail: left === 0 ? `MTX 還有 ${count(rest)} 日，${when}` : `待補 ${count(left)} 筆，${when}` };
+    return { tone: 'wait', state: '等待中', detail: left === 0 ? `${rest ? `MTX 還有 ${count(rest)} 日` : `MTX 接著補 ${next}`}，${when}` : `待補 ${count(left)} 筆，${when}` };
 }
 
 function archiveActivity(s: Data): { tone: Tone; state: string; detail: string } {
@@ -167,6 +167,11 @@ export function Now({ s, now, live, usageIssue }: { s: Data; now: number; live: 
         ['done', '已下載', mtx.saved_days - mtx.partial_days], ['check', '已下載，待核對', mtx.partial_days],
         ['raw', '沒有取得', mtx.failed_days], ['none', '還沒下載', Math.max(0, mtx.target_days - mtx.saved_days - mtx.failed_days)],
     ] as [string, string, number][] : [];
+    const older = mtx?.older, olderLeft = older && !older.finished ? Math.max(0, older.expected_weekdays - older.checked_weekdays) : 0;
+    const olderParts = older ? [
+        ['done', '已下載', older.saved_days - older.partial_days], ['check', '已下載，待核對', older.partial_days],
+        ['raw', '沒有取得', older.failed_days], ['none', '還沒查', olderLeft],
+    ] as [string, string, number][] : [];
     const traffic = s.historical_scheduler?.traffic ?? {}, disk = s.storage?.latest ?? {}, volume = disk.volumes?.C, floor = s.storage?.long_term_capacity ?? {};
     const rate = s.series?.at(-1)?.rate;
     return <div className={'now-page' + (s.state && !live ? ' stale' : '')}>
@@ -199,6 +204,8 @@ export function Now({ s, now, live, usageIssue }: { s: Data; now: number; live: 
                 </>}
                 {mtx && <div className="follow"><p><b>MTX</b><span>TMF 補完後接著下載，{count(mtx.saved_days)} / {count(mtx.target_days)} 日</span></p>
                     <div className="stack" role="img" aria-label={'MTX ' + mtxParts.map(([, n, v]) => `${n} ${count(v)} 日`).join('，')}>{mtxParts.filter(p => p[2] > 0).map(([k, n, v]) => <i key={k} className={k} title={`MTX ${n} ${count(v)} 日`} style={{ flexGrow: v }}/>)}</div></div>}
+                {older && <div className="follow older"><p><b>MTX 更早</b><span>{older.finished ? older.oldest_saved ? `已補到最早的 ${older.oldest_saved}，共 ${count(older.saved_days)} 日` : '永豐沒有更早的資料' : older.checked_weekdays ? `已補到 ${older.oldest_saved ?? older.next_day}，${count(older.saved_days)} 日` : '上面完成後，繼續往前補到最早的日期'}</span></p>
+                    <div className="stack" role="img" aria-label={'MTX 更早 ' + olderParts.map(([, n, v]) => `${n} ${count(v)} 日`).join('，')}>{olderParts.filter(p => p[2] > 0).map(([k, n, v]) => <i key={k} className={k} title={`MTX 更早 ${n} ${count(v)} 日`} style={{ flexGrow: v }}/>)}</div></div>}
                 <a className="more" href="#history">看每一天</a></section>
             <section className="card"><h2>三項商品</h2>
                 <div className="products">{PRODUCTS.map(([product, name]) => <div key={product}><span><b>{product}</b>{name}</span>{[...new Set<string>((s.live ?? []).map((r: Data) => r.kind))].map(kind => {

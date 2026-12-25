@@ -278,6 +278,7 @@ function HistorySchedule({ s }: { s: Data }) {
  ["下一筆工作", describeWork(q.next_candidate)],
  ["待處理工作", num(q.queued_jobs)],
  ["MTX 歷史", q.mtx_history ? `已下載 ${num(q.mtx_history.saved_days)} / ${num(q.mtx_history.target_days)} 日 · 待核對 ${num(q.mtx_history.partial_days)} 日 · 沒有取得 ${num(q.mtx_history.failed_days)} 日` : "未啟用"],
+ ["MTX 更早的歷史", q.mtx_history?.older ? `已下載 ${num(q.mtx_history.older.saved_days)} 日 · 待核對 ${num(q.mtx_history.older.partial_days)} 日 · 沒有取得 ${num(q.mtx_history.older.failed_days)} 日 · 沒有成交視為休市 ${num(q.mtx_history.older.closed_days)} 日 · ${q.mtx_history.older.finished ? "已到永豐最早的日期" : "下一日 " + q.mtx_history.older.next_day}` : "未啟用"],
  ["最近發布", time(q.last_successful_request_at)],
  ["最近發布的資料資格", q.last_publication_status ? stateText(q.last_publication_status) : unknown],
  ["最近驗證合格資料的下載時間", time(q.last_validated_download_at)],
