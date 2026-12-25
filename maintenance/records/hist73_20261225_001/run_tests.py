@@ -6,7 +6,7 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 F=Path(__file__).resolve().parent;MT=F.parents[1];W=MT.parent
 NAME=sys.argv[1] if len(sys.argv)>1 else 'work'
-R=F/'work' if NAME=='work' else MT/'source' if NAME=='source' else MT/'slots'/NAME/'payload/product'
+R=F/'new' if NAME=='work' else MT/'source' if NAME=='source' else MT/'slots'/NAME/'payload/product'
 sys.path[:0]=[str(R/'src'),str(W/'runtime/deps')]
 T=Path(tempfile.mkdtemp(prefix='tmp-',dir=F))
 def guard(event,args):
@@ -196,6 +196,15 @@ with closing(sqlite3.connect(add())) as d:
     from independent_collector.joined_night import join,read_nights
     known=verified_nights(read_nights(d))
 check('a_day_that_has_its_night_is_left_alone',join(DAY,dict(day,SessionCoverage=dict(day['SessionCoverage'],ObservedSessions=['day','night'])),cal,known) is None and join(DAY,day,cal,known) is not None)
+# r072 also stores nights whose closing total nobody heard.
+samples=MT/'records/rows72_20261225_001/samples'
+for name,state in (('live_rows_without_tail','VALIDATED'),('live_rows_with_tail','FAILED'),('history_only_with_tail','FAILED'),('history_only_without_tail','FAILED')):
+    s=json.loads((samples/(name+'.manifest.json')).read_bytes());plan=s['GapRepairPlan']
+    row=lambda m,state=state:[(m['request_id'],plan['day'],canonical(m).decode(),plan['id'],canonical(plan).decode(),state,None,None)]
+    got=verified_nights(row(s))
+    check(name+'_counts_and_is_marked',got and got[plan['day']]['total_verified'] is False and got[plan['day']]['lots']==s['GapCoverageProof']['volume'],got)
+    bad=copy.deepcopy(s);bad['GapCoverageProof'].update(reason='night_live_rows_mismatch',coverage_verified=False)
+    check(name+'_rejected_night_never_counts',verified_nights(row(bad))=={} and verified_nights(row(s,'UNKNOWN'))=={})
 # 4. The whole-night answer is asked for even when nothing was missed live
 from independent_collector.night_receipts import REPLAY
 ref=REPLAY[NIGHT]['reference'];plan=json.loads(sqlite3.connect(BASE).execute('SELECT plan FROM gap_repair_requests WHERE request_id=?',(NIGHT,)).fetchone()[0])
@@ -206,6 +215,6 @@ scope={k:plan[k] for k in ('day','session','product','contract','month','channel
 got,wait=asked(scope);check('complete_holiday_night_is_still_fetched_once',len(got)==1 and wait=='waiting_history_eligibility',wait)
 x,=[x for x in cal.sessions if (x['trading_date'],x['kind'])==('2026-12-24','night')]
 got,wait=asked(dict(scope,day='2026-12-24',start=x['start'],end=x['end']));check('complete_ordinary_night_is_not_fetched',got==[] and wait=='no_detected_volume_gap',wait)
-got,wait=asked(scope,dict(ref,close_observed=False));check('unproven_close_is_still_not_fetched',got==[] and wait=='night_close_not_observed',wait)
+got,wait=asked(scope,dict(ref,close_observed=False,basis='SHIOAJI_LIVE_ROWS_V1'));check('unheard_close_is_fetched_as_r072_does',len(got)==1 and got[0]['reference']['basis']=='SHIOAJI_LIVE_ROWS_V1',wait)
 check('live_ledger_and_copy_unchanged',dump(BASE)==before)
 print(VERSION,len(results),'passed');(F/f'result-{NAME}.json').write_text(json.dumps(dict(version=VERSION,passed=results),indent=1),encoding='utf8')

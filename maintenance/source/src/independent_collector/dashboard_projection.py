@@ -112,8 +112,8 @@ def read_metadata(path,previous=None,reader=None):
     # log HTTP handlers use separate connections with independent deadlines.
     if reader is None and not Path(path).is_file():return {'jobs':[],'legacy':[],'requests':[],'reviews':[],'hold':None,'initialized':False}
     from .item_reviews import effective_history_review,item_reviews
-    from .review_index import index_inputs, build_index, counts_for_hold, review_readback, review_sources
-    batch=review_readback()
+    from .review_index import index_inputs, build_index, counts_for_hold, current_batch, review_sources
+    batch=current_batch()
 
     # One snapshot, two bounded SQL groups. Bound transient input as well as
     # the original canonical output. Never retain raw manifests across polls.
@@ -254,6 +254,8 @@ def read_metadata(path,previous=None,reader=None):
         phase='night_publications'
         from .session_quality import native_records
         qualified_nights=native_records(db)
+        from .joined_night import read_nights
+        whole_nights=read_nights(db)
         phase='archives'
         archives=rows('SELECT run_id,db_path,closure,status FROM archives ORDER BY rowid DESC LIMIT 32')
         if time.perf_counter()-group_start>.05:raise TimeoutError('dashboard_requests_read_budget')
@@ -357,7 +359,7 @@ def read_metadata(path,previous=None,reader=None):
     if previous is not None:
         previous.update(summaries=next_summaries,sizes=sizes)
         if tracked:previous['published']=published
-    return {'native_records':qualified_nights,'jobs':jobs,'legacy':[json.loads(r['manifest']) for r in legacy],'requests':requests,'reviews':[json.loads(r['record']) for r in reviews],'hold':original,'effective_hold':effective_hold,'item_reviews':items,'review_index':index,'review_sources':sources,'prior':prior_ids,'item_count':item_count,'extra_hold':extra_hold,'archives':archives,'initialized':True,'request_history_limit':512}
+    return {'native_records':qualified_nights,'whole_nights':whole_nights,'jobs':jobs,'legacy':[json.loads(r['manifest']) for r in legacy],'requests':requests,'reviews':[json.loads(r['record']) for r in reviews],'hold':original,'effective_hold':effective_hold,'item_reviews':items,'review_index':index,'review_sources':sources,'prior':prior_ids,'item_count':item_count,'extra_hold':extra_hold,'archives':archives,'initialized':True,'request_history_limit':512}
 
 def logs(path,before=9223372036854775807,limit=30,kind='',severity='',day=''):
     if not Path(path).is_file():return {'rows':[],'next_cursor':None}
@@ -404,14 +406,14 @@ def completed_dates(cfg,calendar):
     return closes
 
 
-def acquisition_source(job,manifest,reviews,items,index,hold):
+def acquisition_source(job,manifest,reviews,items,index,hold,nights=None):
     """Current disposition for one original publication. Never rewrite its status."""
     rid=manifest.get('request_id')
     original=job.get('manifest_sha256') or digest(manifest)
     review=reviews.get(rid)
     if review:
-        from .boundary import POLICY_SHA
-        if (review.get('RequestId')!=rid or review.get('PolicySHA256')!=POLICY_SHA or
+        from .boundary import POLICIES
+        if (review.get('RequestId')!=rid or review.get('PolicySHA256') not in POLICIES or
             review.get('OriginalPublicationManifestDigest')!=original or
             review.get('DecisionId')!=digest({k:v for k,v in review.items() if k!='DecisionId'})):
             review=None
@@ -428,7 +430,15 @@ def acquisition_source(job,manifest,reviews,items,index,hold):
     pending=bool((hold and hold.get('reference')==rid) or
                  ((job['status']=='PARTIAL' or manifest.get('RequiresOperatorReview')) and
                   not (limited or adjudicated or exception)))
-    return dict(review=review,limited_decision=limited,review_required=pending,
+    joined=None
+    if pending and nights and not (hold and hold.get('reference')==rid):
+        joined=nights.get(rid)
+        if joined and (job['status'],joined['day_manifest_sha256'])!=('PARTIAL',original):joined=None
+        pending=joined is None
+    pub=item['current'].get('processed_release') if limited else None
+    if pub and pub['original']=='FAILED' and job['status']=='FAILED' and not pending:
+        return dict(review=None,limited_decision=True,review_required=False,published_eight=True,processed_release=pub,joined_night=None)
+    return dict(review=review,limited_decision=limited,review_required=pending,joined_night=joined,processed_release=pub if not pending else None,
                 published_eight=job['status'] in ('VALIDATED','PARTIAL') and manifest.get('FullEightFieldsAcquired') is True)
 
 def acquisition_day(sources,raw_only):
@@ -451,11 +461,13 @@ def historical(cfg,calendar,data,now):
     items={i['request_id']:dict(i) for i in data.get('item_reviews',[])}
     index=data.get('review_index',{})
     from .review_index import project_reviews
-    from .review_index import review_readback
+    from .review_index import current_batch
     counts=project_reviews(items.values(),index,data.get('item_count',len(items)),data.get('extra_hold',0),
-                           batch=review_readback(),sources=data.get('review_sources',()),jobs=data['jobs'],prior=data.get('prior',()))
+                           batch=current_batch(),sources=data.get('review_sources',()),jobs=data['jobs'],prior=data.get('prior',()))
     effective_hold=data.get('effective_hold',data['hold'])
     corrected_holidays=set()
+    from .joined_night import joined_days,overlay
+    nights=joined_days(data.get('whole_nights',()),calendar);joined={}
     known=set(calendar.dates);quarantine=set(calendar.value.get('quarantined_dates',[]))
     for m in data['legacy']:
         d=m.get('OfficialTradingDate')
@@ -470,7 +482,8 @@ def historical(cfg,calendar,data,now):
                 'raw_bytes':m.get('files',{}).get('raw.json.zst',{}).get('bytes'),'parquet_bytes':m.get('files',{}).get('ticks.parquet',{}).get('bytes'),
                 'quote_ratio':quality['ValidTwoSidedQuoteRows']/quality['TotalRows'] if quality.get('TotalRows',0)>0 and quality.get('ValidTwoSidedQuoteRows') is not None else None}
         day=j['day']
-        source={'generation':'hist_v2','manifest':m,'status':j['status'],'attempts':j['attempts'],'reason':j.get('reason'),**acquisition_source(j,m,reviews,items,index,effective_hold)}
+        source={'generation':'hist_v2','manifest':m,'status':j['status'],'attempts':j['attempts'],'reason':j.get('reason'),**acquisition_source(j,m,reviews,items,index,effective_hold,nights)}
+        if source['joined_night']:joined[m['request_id']]=source['joined_night']
         item=items.get(m.get('request_id'))
         if j.get('manifest_sha256'):
             source['_binding']=(j['product'],day,j['manifest_sha256'])
@@ -511,7 +524,7 @@ def historical(cfg,calendar,data,now):
     closes=completed_dates(cfg,calendar)
     counters.update(review_counts=counts,completed_days=0,not_due_days=0,unknown_close_days=0,
                     raw_eight_days=0,raw_only_days=0,legacy_overlap_days=0,legacy_unpublished_days=0,
-                    restricted_dates=[])
+                    restricted_dates=[],repaired_order_days=0)
     from .reference_minutes import projection,inventory,repair_projection,repair_counts,by_official
     local=inventory()
     counters.update(local_nights=[],local_minutes=0,order_conflicts=[])
@@ -586,7 +599,11 @@ def historical(cfg,calendar,data,now):
         row.update(acquisition_day(histories,restricted),restricted_order=restricted,history_due=due)
         received=row['raw_eight'];published=row['eight_fields']
         legacy=bool(old and old['manifest'].get('TradeObserved'))
-        if restricted:counters['restricted_dates'].append(d)
+        if new and new['processed_release']:
+            row['processed_release']=new['processed_release']
+            if new['status']=='FAILED':counters['repaired_order_days']+=1
+            if d in repaired:row['repair']['post_release']=True
+        if restricted and not published:counters['restricted_dates'].append(d)
         if row['review_required']:counters['review_days']+=1
         if d not in quarantine:
             if row['processed_eight']:state='hist_v2'
@@ -608,6 +625,12 @@ def historical(cfg,calendar,data,now):
                 observed=None
             sessions[kind]={'expected':expected,'observed':observed if sources else None,'declared_rows':sum(counts) if counts else None,'source_completeness':'UNKNOWN'}
         row.update(state=state,calendar='official_trading_day' if d in known else 'quarantined' if d in quarantine else 'unknown',summary=m.get('SessionRows'),review=review,sessions=sessions,legacy_only=legacy and not received)
+        if row.get('processed_release'):
+            for k,p in row['processed_release']['sessions'].items():
+                sessions[k].update(observed=True,processed_rows=p['rows'],processed_lots=p['lots'])
+        if new and new['joined_night']:
+            row['joined_night']=new['joined_night']
+            sessions['night'].update(observed=True)
         if d in corrected_holidays:
             row.update(calendar='official_holiday',state='holiday')
         reviewed=[s['item_review'] for s in sources if s.get('item_review',{}).get('decision')]
@@ -621,6 +644,7 @@ def historical(cfg,calendar,data,now):
                     sessions[kind]['qualification']=next((q for q in item['current']['scopes'] if q['session']==kind),None)
                     row['summary'][d+'/'+kind]=c['rows']
     counters['restricted_dates'].sort()
+    overlay(items.values(),counters['review_counts'],joined)
     counters['repair']=repair_counts(r['repair'] for r in by_day.values() if 'repair' in r)
     for request in data['requests']:
         if request['id'] in items:

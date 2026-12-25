@@ -127,7 +127,8 @@ else:
     check('waits_20_minutes_after_the_close',flow(ref,repaired=[1],when=datetime(2026,12,24,21,19,tzinfo=timezone.utc))==(0,'night_history_settling'))
     check('repaired_night_is_asked_once',flow(ref,repaired=[1])==(1,'waiting_history_eligibility') and flow(ref,repaired=[1],published=[{'id':old['id'],'coverage_verified':True,'source':'x','reference':ref}])==(0,'verified_closed_night_history'))
     one=live_reference(scope,[source(inside)],[])
-    check('fully_captured_night_is_not_asked',flow(one)==(0,'no_detected_volume_gap'),flow(one))
+    # From r073 a night before a holiday is always fetched once, the day's own answer usually lacks it.
+    check('fully_captured_night_is_not_asked',flow(one)==((1,'waiting_history_eligibility') if int(VERSION[-3:])>=73 else (0,'no_detected_volume_gap')),flow(one))
     # A night without closing rows is accepted completely.
     short={k:v[:-6] for k,v in payload.items()};clean=judge(short,request,cal,{**plan,'reference':one})
     check('night_without_closing_rows_is_verified',clean['coverage_verified'] is True and clean['volume']==164249,clean)

@@ -22,6 +22,8 @@ def coverage(jobs,proposed=None,review_index=None,cfg=None,calendar=None,acquisi
         from .dashboard_projection import acquisition_source,acquisition_day,acquisition_counts
         reviews={r['RequestId']:r for r in acquisition.get('hcb_reviews',[])}
         items={i['request_id']:i for i in acquisition.get('history_item_reviews',[])}
+        from .joined_night import joined_days
+        nights=joined_days(acquisition.get('whole_nights',()),calendar) if calendar is not None else {};joined={}
         grouped={}
     from .closed_nights import official_day
     rows=[];total=0;size=0;complete=[]
@@ -61,7 +63,9 @@ def coverage(jobs,proposed=None,review_index=None,cfg=None,calendar=None,acquisi
                 TradingDateSemantics='REVIEWED_OFFICIAL_OBSERVATIONS',Review=item,
                 FullDay='NOT_PROVEN', NativeTickPromoted=False)
         if acquisition is not None and rows[-1]['DatasetGeneration']=='hist_v2':
-            result=acquisition_source(j,m,reviews,items,review_index or {},acquisition.get('history_review'))
+            result=acquisition_source(j,m,reviews,items,review_index or {},acquisition.get('history_review'),nights)
+            if result['joined_night']:joined[m['request_id']]=result['joined_night']
+            if result['processed_release']:rows[-1]['ProcessedRelease']=result['processed_release']
             grouped.setdefault(rows[-1]['OfficialTradingDate'],[]).append(dict(status=j['status'],**result))
     from .reference_minutes import repair_projection,repair_counts,by_official
     parts=[];destinations={}
@@ -98,6 +102,7 @@ def coverage(jobs,proposed=None,review_index=None,cfg=None,calendar=None,acquisi
         for row in rows:
             if row['DatasetGeneration']=='hist_v2':row['OfficialDayAcquisition']=dates[row['OfficialTradingDate']]
         acquisition_view['acquisition']=acquisition_counts(dates.values())
+        acquisition_view['joined_nights']=joined
         from .session_quality import project
         from .dashboard_projection import gap_projection
         acquisition_view['session_quality']=project(jobs,calendar,
@@ -117,6 +122,7 @@ def main():
     p.add_argument('--decision-output',type=Path)
     p.add_argument('--night-close',action='store_true',help='history-minutes only. Verified post-session actual month, non-additive.')
     p.add_argument('--trade-reference',action='store_true',help='history-observations only. Non-additive retrospective trade reference for reviewed clock reversals.')
+    p.add_argument('--processed-eight',action='store_true',help='Bound post-session observations, distinct from raw source and Kbars')
     p.add_argument('--reason')
     p.add_argument('--trading-date',help='Reviewed TMFR1 official trading date (history-status or history-minutes)')
     p.add_argument('--session',choices=('day','night'))
@@ -131,6 +137,15 @@ def main():
         if args.config.resolve()!=expected:raise ValueError('unbound_status_config')
         cfg=dict(template,run_id=recorded['run_id'])
     validate_config(cfg);meta=Path(cfg['metadata_root']);db=meta/'jobs.sqlite3'
+    if args.processed_eight:
+        if args.operation!='history-observations' or args.trade_reference or not args.trading_date or not args.session:
+            raise ValueError('processed_eight_requires_date_session_observations')
+        from .processed_eight import page
+        state=read_state(db,include_review_index=True,include_acquisition=True)
+        rows=coverage(state['jobs'],review_index=state['review_index'],acquisition=state)['rows']
+        scope=next((r.get('ProcessedRelease') for r in rows if r['OfficialTradingDate']==args.trading_date),None)
+        if not scope:raise ValueError('processed_eight_not_qualified')
+        print(json.dumps(page(cfg,scope,args.session,args.offset,args.limit),ensure_ascii=False));return
     if args.trade_reference and args.operation!='history-observations':raise ValueError('trade_reference_requires_observations')
     if args.night_close:
         if args.operation!='history-minutes' or not args.trading_date or args.session!='night':
@@ -290,6 +305,8 @@ def main():
         value['history_item_reviews']=state.get('history_item_reviews',[])
         if value['review_counts'] and 'session_quality' in summary:
             from .night16 import review_projection
+            from .joined_night import overlay
+            overlay(value['history_item_reviews'],value['review_counts'],summary['joined_nights'])
             value['history_item_reviews'],value['review_counts']=review_projection(
                 summary['session_quality']['post_session_nights'],value['history_item_reviews'],value['review_counts'])
     print(json.dumps(value,ensure_ascii=False,indent=2))

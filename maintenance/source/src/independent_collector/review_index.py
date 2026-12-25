@@ -187,6 +187,16 @@ def review_readback():
 DECISIONS_SHA='c6d65bf645d0dc6275328c47e2c5aa8433fce64df2a9c43a7d8b32898ca3209f'
 
 
+@lru_cache(maxsize=1)
+def current_batch():
+    from .processed_eight import release
+    base=review_readback()
+    records=dict(base['records'])
+    for rid,r in release()['entries'].items():
+        records[rid]=dict(day=r['day'],finding=r['finding'],manifest=r['manifest_sha256'],release=r)
+    return dict(base,records=records)
+
+
 def decision_record(scope, applied_at):
     body=dict(scope,applied_at=applied_at,decision_id=digest(scope))
     return dict(body,decision_sha256=digest(body))
@@ -244,13 +254,28 @@ def project_reviews(items, index, total, extra_hold, *, batch=None, sources=(), 
         # TMFL6 night is a separate gap publication, never the same-day R1 job.
         scope=batch['scoped'].get(rid) if batch else None
         stored=decisions.get(rid)
-        if (not record or record['finding']!=digest({k:v for k,v in item.items() if k!='current'})
+        pub=record and record.get('release')
+        if (not record or (pub and (not job or job['status']!=pub['state']
+                or (stored[1].get('decision_sha256') if stored else None)!=pub['original_decision_sha256']))
+                or record['finding']!=digest({k:v for k,v in item.items() if k!='current'})
                 or bound.get(rid)!=(item['work_key'],record['day'],record['manifest'])
                 or (item['contract']=='TMFR1' and manifest!=record['manifest'])
                 or (stored and (not scope or stored[0]!=record['manifest']
                     or not stored[1].get('applied_at') or stored[1]!=decision_record(scope,stored[1]['applied_at'])))):
             c.update(status='BINDING_MISMATCH',label='來源或裁決綁定待核對')
             counts['binding_mismatch']+=1
+            continue
+        if pub:
+            from .processed_eight import qualify
+            q=qualify(pub)
+            uses=[dict(session=k,use=s['use'],minutes=s['minutes'],evidence_sha256=s['sha256']) for k,s in q['sessions'].items()]
+            c.update(status='SCOPE_ADJUDICATED',label=q['label'],mapped_day=pub['day'],processed_release=q,
+                     decision_id=q['version']+':'+rid,checked_at=q['decided_at'],decided_at=q['decided_at'],decision_sha256=q['decision_sha256'],
+                     readable='、'.join(('夜盤' if k=='night' else '日盤')+str(s['rows'])+' 列' for k,s in q['sessions'].items()),
+                     remaining=q['remaining'],approved_uses=uses)
+            counts['scope_checked']+=1
+            counts['limited_decisions']+=1
+            counts['approved_sessions']+=len(uses)
             continue
         c.update(label=record['label'],checked_at=batch['checked_at'],mapped_day=record['day'],
                  readable=record['readable'],remaining=scope['remaining'] if scope else record['remaining'])

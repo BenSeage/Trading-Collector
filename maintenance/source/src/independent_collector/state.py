@@ -441,8 +441,8 @@ def read_state(path, *, include_review_index=False, include_acquisition=False):
     p=Path(path)
     if not p.exists():return {'jobs':[],'legacy_observations':[],'history_review':None,'requests':[],'leases':[],'initialized':False}
     if include_review_index:
-        from .review_index import index_inputs,build_index,counts_for_hold,project_reviews,review_readback,review_sources
-        batch=review_readback()
+        from .review_index import index_inputs,build_index,counts_for_hold,project_reviews,current_batch,review_sources
+        batch=current_batch()
     db=sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=.05);db.row_factory=sqlite3.Row
     started=time.perf_counter();db.execute('PRAGMA query_only=ON')
     db.set_progress_handler(lambda: int(time.perf_counter()-started>.05),1000)
@@ -464,6 +464,8 @@ def read_state(path, *, include_review_index=False, include_acquisition=False):
         if include_acquisition:
             from .session_quality import native_records
             nights=native_records(db)
+            from .joined_night import read_nights
+            whole_nights=read_nights(db)
             hcb=list(db.execute('SELECT record FROM history_review_decisions ORDER BY rowid DESC LIMIT 512')) if 'history_review_decisions' in tables else []
         requests=list(db.execute('SELECT * FROM requests ORDER BY at DESC LIMIT 100'))
         leases=list(db.execute('SELECT * FROM leases'))
@@ -477,6 +479,6 @@ def read_state(path, *, include_review_index=False, include_acquisition=False):
         'legacy_observations':[json.loads(r[0]) for r in legacy],
         'history_review':effective_review,'history_review_original':original,'history_review_decision':decision,
         'history_item_reviews':items,
-        **({'native_records':nights,'hcb_reviews':[json.loads(r[0]) for r in hcb]} if include_acquisition else {}),
+        **({'native_records':nights,'whole_nights':whole_nights,'hcb_reviews':[json.loads(r[0]) for r in hcb]} if include_acquisition else {}),
         **({'review_index':index,'review_counts':counts} if include_review_index else {}),
         'requests':[dict(r) for r in requests],'leases':[dict(r) for r in leases],'initialized':True}

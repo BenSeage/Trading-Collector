@@ -304,6 +304,13 @@ class Handler(BaseHTTPRequestHandler):
                     from .night16 import read_minutes
                     return self.respond({**freshness,**read_minutes(self.app.cfg,self.app.calendar,day,
                         matches[0]['post_session']['request_id'])},head=head)
+                if query.get('view',[''])[0]=='processed-eight':
+                    from .processed_eight import page as read_processed
+                    scope=row.get('processed_release')
+                    if not obs or not scope or session not in scope['sessions']:
+                        return self.respond({'error':'processed_eight_not_qualified'},404,head=head)
+                    result=read_processed(self.app.cfg,scope,session,int(query.get('offset',['0'])[0]),int(query.get('limit',['100'])[0]))
+                    return self.respond({**freshness,**result},head=head)
                 item=row.get('repair')
                 part=item and item['sessions'].get(session)
                 reference=query.get('view',[''])[0]=='trade-reference'

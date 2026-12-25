@@ -9,6 +9,10 @@ POLICY={'Version':'HCB-001-r001','MaxOffsetNs':100000000,'MaxRowsPerSessionKind'
         'NormalInSessionClassification':False,'TradingEngineOrSignalUse':False,
         'ResearchEligibilityGranted':False,'SupplierTimingBoundVerified':False}
 POLICY_SHA=digest(POLICY)
+# A closing auction often prints several trades. They stay isolated exactly like a single one.
+SEVERAL={**POLICY,'Version':'HCB-002-r001','MaxRowsPerSessionKind':None}
+POLICIES={digest(p):p for p in (POLICY,SEVERAL)}
+NO_NIGHT='expected_session_not_observed'
 
 def classify(payload,meta,calendar,info,roundtrip):
     result={'Policy':dict(POLICY),'PolicySHA256':POLICY_SHA,'EligibleNonblockingBoundaryOnly':False,
@@ -31,7 +35,7 @@ def classify(payload,meta,calendar,info,roundtrip):
     if not metrics.get('ValidTwoSidedQuoteRows') or any(metrics.get(k,0) for k in ['MissingQuoteRows','NegativeValueRows','NonFiniteRows','InvalidQuoteTypeRows','LockedQuoteRows','CrossedQuoteRows']):return reject('other_quote_quality_block')
     expected={s['kind'] for s in calendar.sessions if s['trading_date']==day}
     coverage=info.get('SessionCoverage',{})
-    if 'day' not in expected or set(coverage.get('ExpectedSessions',[]))!=expected or not expected<=set(coverage.get('ObservedSessions',[])):return reject('expected_session_not_observed')
+    if 'day' not in expected or set(coverage.get('ExpectedSessions',[]))!=expected:return reject(NO_NIGHT)
     intervals=sorted([(wall_ns(s['begin']),wall_ns(s['finish']),s) for s in calendar.sessions],key=lambda x:x[0]);starts=[s[0] for s in intervals]
     target=[v for v in intervals if v[2]['trading_date']==day];seen=set();counts=Counter()
     for row,t in enumerate(times):
@@ -45,30 +49,35 @@ def classify(payload,meta,calendar,info,roundtrip):
             result['RejectedRow']={'source_row':row,'TimestampNs':t}
             return reject('unclassified_row_not_unique_permitted_close_exception')
         end,s=matches[0];counts[s['kind']]+=1
-        if counts[s['kind']]>POLICY['MaxRowsPerSessionKind']:return reject('close_exception_row_limit_exceeded')
         result['BoundaryExceptions'].append({'BoundaryException':True,'source_row':row,'TimestampNs':t,
             'OffsetNs':t-end,'OfficialSessionEnd':s['end'],'OfficialSessionId':s['session_id'],
-            'ExpectedOfficialTradingDate':day,'ExpectedSessionKind':s['kind'],'PolicyVersion':POLICY['Version'],
+            'ExpectedOfficialTradingDate':day,'ExpectedSessionKind':s['kind'],
             'NormalInSession':False,'ResearchEligible':False,'TradingOrSignalEligible':False,
             'OriginalSDKRow':{k:payload[k][row] for k in FIELDS}})
+    policy=SEVERAL if max(counts.values(),default=0)>POLICY['MaxRowsPerSessionKind'] else POLICY
+    result.update(Policy=dict(policy),PolicySHA256=digest(policy))
+    for e in result['BoundaryExceptions']:e['PolicyVersion']=policy['Version']
+    # Every row was checked first, so the closing trades of a day without its night stay proven.
+    if not expected<=set(coverage.get('ObservedSessions',[])):return reject(NO_NIGHT)
     if not expected<=seen:return reject('expected_session_not_actually_observed')
     if not result['BoundaryExceptions'] or len(result['BoundaryExceptions'])!=info.get('UnassignedRows'):return reject('unassigned_count_mismatch')
     return {**result,'EligibleNonblockingBoundaryOnly':True,'Reason':'isolated_historical_close_exception',
             'OfficialCalendarUnchanged':True,'OriginalRowsAndLabelsUnchanged':True}
 
 def decision(manifest,classification,original_hold,manifest_sha,reviewer_sha):
-    if classification.get('EligibleNonblockingBoundaryOnly') is not True or classification.get('PolicySHA256')!=POLICY_SHA:raise ValueError('boundary_review_not_eligible')
-    if classification.get('Policy')!=POLICY or manifest.get('FullEightFieldsAcquired') is not True or manifest.get('ReviewReasons')!=['session_coverage_partial']:raise ValueError('boundary_review_policy_or_quality_mismatch')
+    policy=POLICIES.get(classification.get('PolicySHA256'))
+    if classification.get('EligibleNonblockingBoundaryOnly') is not True or policy is None:raise ValueError('boundary_review_not_eligible')
+    if classification.get('Policy')!=policy or manifest.get('FullEightFieldsAcquired') is not True or manifest.get('ReviewReasons')!=['session_coverage_partial']:raise ValueError('boundary_review_policy_or_quality_mismatch')
     exceptions=classification.get('BoundaryExceptions',[]);counts=Counter()
     if not exceptions or len(exceptions)!=manifest.get('UnassignedRows'):raise ValueError('boundary_review_count_mismatch')
     for e in exceptions:
         counts[e['ExpectedSessionKind']]+=1
-        if type(e.get('OffsetNs')) is not int or not 0<e['OffsetNs']<=POLICY['MaxOffsetNs'] or counts[e['ExpectedSessionKind']]>1 or e.get('NormalInSession') is not False or e.get('ExpectedOfficialTradingDate')!=manifest['requested_date']:raise ValueError('boundary_review_exception_contract')
+        if type(e.get('OffsetNs')) is not int or not 0<e['OffsetNs']<=POLICY['MaxOffsetNs'] or (policy is POLICY and counts[e['ExpectedSessionKind']]>1) or e.get('NormalInSession') is not False or e.get('ExpectedOfficialTradingDate')!=manifest['requested_date']:raise ValueError('boundary_review_exception_contract')
     v={'ReviewedAt':stamp(),'RequestId':manifest['request_id'],'OriginalHold':original_hold,
        'OriginalHoldSHA256':digest(original_hold),'OriginalManifestSHA256':manifest_sha,
        'OriginalPublicationManifestDigest':digest(manifest),'OriginalDataFiles':manifest['files'],
        'OriginalQualification':{k:manifest.get(k) for k in ['ValidationStatus','CompletenessStatus','ReviewReasons','SessionCoverage','SourceCompleteness','ContractVerified']},
-       'Classification':classification,'PolicyVersion':POLICY['Version'],'PolicySHA256':POLICY_SHA,
+       'Classification':classification,'PolicyVersion':policy['Version'],'PolicySHA256':digest(policy),
        'ReviewerSourceSHA256':reviewer_sha,'OriginalSourceSHA256':manifest.get('SourceSHA256'),
        'AllowsSubsequentHistoricalJobs':True,'RuntimeSafetyQualification':'MUST_RECHECK_EXISTING_SESSION_QUOTA_DISK_AND_INFLIGHT_GATES',
        'SourceCompleteness':'UNKNOWN','ContractVerified':False,'QuoteRelativeTradeTime':'NOT_VERIFIED',
@@ -82,7 +91,7 @@ def effective(db,original):
     if not row:return original,None
     import json
     v=json.loads(row[0]);core={k:x for k,x in v.items() if k!='DecisionId'}
-    if v.get('DecisionId')!=digest(core) or v.get('PolicySHA256')!=POLICY_SHA or v.get('AllowsSubsequentHistoricalJobs') is not True:return original,v
+    if v.get('DecisionId')!=digest(core) or v.get('PolicySHA256') not in POLICIES or v.get('AllowsSubsequentHistoricalJobs') is not True:return original,v
     pub=db.execute("SELECT manifest FROM publication WHERE id=? AND state='COMMITTED'",(original.get('reference'),)).fetchone()
     if not pub or digest(json.loads(pub[0]))!=v.get('OriginalPublicationManifestDigest'):return original,v
     if db.execute("SELECT 1 FROM requests WHERE state IN ('UNKNOWN','INFLIGHT') LIMIT 1").fetchone():return original,v

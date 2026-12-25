@@ -141,6 +141,8 @@ function ReviewNotes({ item }: { item: Data }) {
  </div>;
 }
 const reviewUses:Record<string,string> = {
+ POST_SESSION_OBSERVED_EIGHT:'事後八欄，限已核對範圍',
+ TRADE_OBSERVATION_WITHOUT_QUOTES:'只讀成交，買賣四欄全零',
  R1_CLOSE_REFERENCE:'R1 同來源末棒參考', MONTH_MATCHED_CLOSE:'同月期交所末棒核對',
  TMFL6_NIGHT_OHLCV:'TMFL6 夜盤分鐘', LOCAL_MINUTES_ONLY:'本機分鐘',
  LEGACY_FOUR_FIELDS_AND_MINUTES:'四欄與分鐘', KBARS_AND_NONCONFLICTING_FRAGMENTS:'分鐘及無衝突片段'
@@ -214,7 +216,7 @@ function ReviewItem({ item }: { item: Data }) {
     <div>{v.native_tick ? 'Native Tick 補洞合格' : 'Native Tick 補洞未達准入 · ' + v.native_missing.join('、')}</div>
    </section>)}</div>
    {c.decision_id && <div>限定用途裁決 <code>{c.decision_id}</code></div>}
-   {c.approved_uses?.map((v:Data) => <p key={v.session}>{labelText(v.session)} · {v.start} 至 {v.end} · {num(v.minutes)} 根
+   {c.approved_uses?.map((v:Data) => <p key={v.session}>{labelText(v.session)} · {v.start && v.end ? v.start+' 至 '+v.end+' · ':''}{num(v.minutes)} 分鐘
     {v.conflict_minutes > 0 && ' · 衝突 '+v.conflict_minutes+' 分鐘保留隔離'}
     {v.qualification_limit && ' · '+v.qualification_limit}
     <br/>範圍證據 <code>{v.evidence_sha256}</code></p>)}
@@ -394,7 +396,7 @@ function RepairDetail({item}: {item:Data}) {
     },[part,item]);
     return <div className="repair53">
       <strong>{item.day} · TMFR1 事後分鐘</strong>
-      <p>{item.status==='FAILED'?'八欄回應時間倒退，逐筆未發布。分鐘使用獨立原生 Kbars。':'各盤可用範圍依下列核對結果。'}
+      <p>{item.post_release?'以下為原有參考資料，請勿與修復版重複計量。':item.status==='FAILED'?'八欄回應時間倒退，逐筆未發布。分鐘使用獨立原生 Kbars。':'各盤可用範圍依下列核對結果。'}
         僅供事後查閱，不作即時、因果回放、原生逐筆替補或五檔。原始請求與下列參考資料不可相加。</p>
       <div className="repair-parts">{['night','day'].map(k=>{
         const v=item.sessions[k]; if(!v)return null;
@@ -498,6 +500,22 @@ function DateDetail({ day, select }: {
    此日休市。原查詢的夜盤僅計入 {row.mapped_to}。
    <button onClick={() => select(row.mapped_to)}>查看 {row.mapped_to} 交易日</button>
  </div>}
+ {row?.joined_night && <div className="repair53" data-joined={row.joined_night.request_id}>
+   <strong>夜盤由整夜查詢補齊</strong>
+   <div>當日查詢的回應不含夜盤。夜盤另以 {row.joined_night.contract} 整夜查詢取得，{num(row.joined_night.rows)} 列 · {num(row.joined_night.lots)} 口 · {num(row.joined_night.minutes)} 分鐘{row.joined_night.total_verified === false ? '，總口數未核對' : ''}。</div>
+   <small>兩次查詢分開保存。收盤後未歸盤的成交維持隔離。</small>
+ </div>}
+ {row?.processed_release && <div className="repair53" data-release={row.processed_release.version}>
+   <strong>{row.processed_release.label}</strong>
+   <div>{row.processed_release.remaining}</div>
+   {['night','day'].map(k=>{
+     const p=row.processed_release.sessions[k];
+     return <p key={k}>{labelText(k)} · {num(p.rows)} 列 · {num(p.lots)} 口 · {num(p.minutes)} 分鐘
+       {p.excluded_or_absent.length>0 && ' · 隔離或無觀測 '+p.excluded_or_absent.join('、')}
+       {' '}<a href={'/api/history/observations/'+day+'?view=processed-eight&session='+k} target="_blank" rel="noreferrer">讀取事後八欄（分頁）</a></p>
+   })}
+   <small>原始判定 {row.processed_release.original} 仍保留。禁與原始檔或其他版本相加，不證明全日完整、原月、報價有效或原生補洞資格。</small>
+ </div>}
  {row?.repair && <RepairDetail key={day} item={row.repair}/>}
  {row?.local_evidence && !row.repair && <LocalEvidence item={row.local_evidence}/>}
  {row?.review_status && <div className="notice review-summary">
@@ -579,8 +597,8 @@ function History({ s }: {
  <div className="metrics">
   <Metric label="已結束交易日" value={num(summary.completed_days)} detail={`已知 ${num(summary.known_official_days)} 日 · 未結束 ${num(summary.not_due_days)} 日 · 收盤待證 ${num(summary.unknown_close_days)} 日`}/>
   <Metric label="已有成交觀測" value={num(summary.trade_observed_days)} detail={`只有舊四欄 ${num(summary.legacy_days)} 日 · 舊版已有八欄發布 ${num(summary.legacy_overlap_days)} 日`}/>
-  <Metric label="已取得八欄" value={num(summary.raw_eight_days)} detail={`已發布 ${num(summary.eight_field_days)} 日 · 僅原始檔 ${num(summary.raw_only_days)} 日`}/>
-  <Metric label="已收盤仍缺成交觀測" value={num(summary.missing_days)} detail={`未裁決或待證 ${num(summary.review_days)} 日 · 非阻擋例外 ${num(summary.reviewed_exception_days)} 日`}/>
+  <Metric label="已取得八欄" value={num(summary.raw_eight_days)} detail={`含修復發布 ${num(summary.eight_field_days)} 日 · 僅原始檔 ${num(summary.raw_only_days)} 日`}/>
+  <Metric label="已收盤仍缺成交觀測" value={num(summary.missing_days)} detail={`尚待裁決 ${num(summary.review_days)} 日 · 非阻擋例外 ${num(summary.reviewed_exception_days)} 日`}/>
  </div>
  <Panel title="官方交易日覆蓋" extra={<div className="tools"><select aria-label="年份" value={year} onChange={e => setYear(+e.target.value)}>{[2024, 2025, 2026, 2027].map(y => <option key={y}>{y}</option>)}</select><select aria-label="盤別" value={session} onChange={e => setSession(e.target.value)}><option value="all">日夜盤合併</option><option value="day">日盤觀測</option><option value="night">夜盤觀測</option></select><select aria-label="資料篩選" value={filter} onChange={e => setFilter(e.target.value)}>{[['all', '全部'], ['missing', '缺少日期'], ['raw8', '已取得八欄原始回應'], ['hist_v2', '八欄已發布'], ['processed', '八欄已處理'], ['restricted', '時間倒退限定用途'], ['legacy', '只有舊四欄'], ['abnormal', '異常日期'], ['review', '未裁決或待證日期']].map(([v, t]) => <option value={v} key={v}>{t}</option>)}</select></div>}>
  <div className="legend">{['not_due', 'missing', 'legacy_v1', 'hist_v2', 'eight_review', 'raw_only', 'review', 'holiday', 'unknown'].map(v => <span key={v}><i className={'cell ' + v}/>{coverageText(v)}</span>)}</div>
@@ -613,11 +631,12 @@ function History({ s }: {
  </Panel>}
  <div className="status-strip">
   <span>八欄已處理 <b>{num(summary.processed_eight_days)}</b> 日</span>
-  <span>其中修補或裁決後轉入 <b>{num(summary.resolved_partial_days)}</b> 日</span>
+  <span>其中原 PARTIAL 已處理 <b>{num(summary.resolved_partial_days)}</b> 日</span>
+  <span>其中原 FAILED 修復發布 <b>{num(summary.repaired_order_days)}</b> 日</span>
   <span>八欄已發布待核對 <b>{num(summary.pending_eight_days)}</b> 日</span>
   <span>僅原始八欄未發布 <b>{num(summary.raw_only_days)}</b> 日</span>
  </div>
- <p className="footnote">以官方交易日合併計數。八欄已取得不代表每筆報價有效或全日完整，日期詳情列出可用盤別及用途。</p>
+ <p className="footnote">以官方交易日合併計數。修復發布只供事後查閱。處理完成仍可能有隔離分鐘、未歸盤成交或無效報價，請見日期詳情。</p>
  <details className="review-manifest"><summary>稽核 · 原始工作判定（按請求計）</summary>
  <div className="status-strip">{Object.entries(s.history?.statuses ?? {}).map(([k, v]) => <span key={k}>{stateText(k)} <b>{num(v)}</b></span>)}</div>
  <p>原判部分資料合併為 {num(summary.source_partial_days)} 個交易日，其中 {num(summary.resolved_partial_days)} 日已轉入八欄，{num(summary.partial_days)} 日尚待核對。</p></details>

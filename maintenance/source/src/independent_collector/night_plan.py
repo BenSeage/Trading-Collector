@@ -156,7 +156,9 @@ def closed_nights(cfg, calendar, now, rows, published, reviews):
             reviews.append(dict(scope=s, reason=str(exc)[:160]))
             continue
         # Trading Engine accepts only a whole-night response, so a night repaired by range still needs one.
-        if ref['close_observed'] and last==ref['volume'] and not row['gaps'] and not row['repaired'] and not row['warnings'] and s!=seed:
+        # The day after a holiday usually comes back without its night. Ask while the live totals are still at hand.
+        from .joined_night import after_holiday
+        if ref['close_observed'] and last==ref['volume'] and not row['gaps'] and not row['repaired'] and not row['warnings'] and s!=seed and not after_holiday(s['start'],s['day']):
             row['wait_reason']='no_detected_volume_gap'
             continue
         row['night_reference']=ref
