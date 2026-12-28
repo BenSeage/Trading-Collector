@@ -395,6 +395,11 @@ class Owner:
             except CapacityRecheckPending:
                 if self.progress['subscription_calls']!=calls:raise
                 return {'deferred':'capacity_recheck'}
+    def session_lost(self):
+        # The quote link is down, our token was refused, or login never returned.
+        # The broker then has nothing left to log out through this process.
+        return (self.disconnected_since is not None or not self.progress['login_completed']
+                or self.error in ('AuthError','LoginError','TokenError'))
     def stop(self):
         self.stage='shutdown'
         if self.stop_receipt is not None:
@@ -410,7 +415,7 @@ class Owner:
         if result.get('writer_alive'):
             cleanup.append(self.record_failure(RuntimeError('capture_writer_still_running_no_forced_exit'),'shutdown.capture_wait'))
             result=wait_for_writer_exit(self.capture,result)
-        logout=False;value=None
+        logout=False;value=None;lost=None
         if self.api is not None:
             for method in ('set_on_tick_fop_v1_callback','set_on_bidask_fop_v1_callback','set_event_callback'):
                 try:getattr(self.api,method)(lambda *a:None)
@@ -418,11 +423,18 @@ class Owner:
             for (code,kind),c in list(self.subscriptions.items()):
                 try:self.api.unsubscribe(c,quote_type=getattr(self.sdk.QuoteType,kind));del self.subscriptions[(code,kind)]
                 except BaseException as error:cleanup.append(self.record_failure(error,'shutdown.unsubscribe'))
-            self.stage='shutdown.logout';value=self.api.logout()
-            if value is False:raise RuntimeError('logout_unconfirmed')
-            logout=True
+            self.stage='shutdown.logout'
+            try:
+                value=self.api.logout()
+                if value is False:raise RuntimeError('logout_unconfirmed')
+                logout=True
+            except BaseException as error:
+                # A lost session can never confirm logout. Waiting for it kept a stopped
+                # process alive on 2026-12-25 and 12-27, which blocked every recovery.
+                if not self.session_lost() or not result['complete']:raise
+                lost=type(error).__name__;cleanup.append(self.record_failure(error))
         gate_receipt=self.gate.receipt(self.channels)
-        self.stop_receipt={'complete':bool(result['complete'] and not cleanup),'session_closed':True,'logout_called':logout,
+        self.stop_receipt={'complete':bool(result['complete'] and not cleanup),'session_closed':lost is None,'session_lost':lost,'logout_called':logout,
                            'logout_return':('None_SDK_1_8_signature' if value is None else 'True') if logout else None,
                            'capture':result,'cleanup_failures':[r['failure_id'] for r in cleanup],
                            **gate_receipt,'progress':dict(self.progress)}

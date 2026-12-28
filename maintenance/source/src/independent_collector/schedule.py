@@ -35,6 +35,24 @@ def mtx_plan(calendar,cfg,now):
     return [{'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':d,'priority':9,
              'priority_name':'mtx_after_tmf','target_generation':'hist_v2'} for d in sorted(set(dates),reverse=True)]
 
+def mtx_night_jobs(calendar,cfg,requests):
+    """Holiday nights that an MTX trading day came back without. The supplier files them under the date they ended on."""
+    from .closed_nights import holiday_night
+    from .historical_calendar import archive, YEARS
+    from .mtx_review import nights_held
+    held=nights_held(requests);fixed=archive(cfg.get('tmf_historical_calendar_sha256'));jobs=[]
+    lacking={r['day'] for r in requests if r.get('product')=='MTX' and r.get('publication_state')=='COMMITTED'
+             and r['day']+'/day' in (r.get('session_rows') or '') and r['day'] not in held}
+    if not lacking:return jobs
+    for cal in (fixed,calendar):
+        for s in cal.sessions if cal is not None else ():
+            if s['kind']=='night' and s['trading_date'] in lacking and (cal is calendar)==(int(s['trading_date'][:4]) not in YEARS):
+                civil=s['end'][:10];found=holiday_night(cfg,calendar,civil)
+                if found and found[1]['day']==s['trading_date'] and s['trading_date'] not in cal.value.get('quarantined_dates',[]):
+                    jobs.append({'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':civil,'priority':9,
+                                 'priority_name':'mtx_holiday_night','target_generation':'hist_v2'})
+    return sorted(jobs,key=lambda j:j['day'],reverse=True)
+
 def mtx_older_job(day):
     return {'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':day,'priority':9,
             'priority_name':'mtx_before_calendar','target_generation':'hist_v2'}

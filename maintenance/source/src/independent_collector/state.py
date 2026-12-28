@@ -273,7 +273,9 @@ class State:
               CASE WHEN p.state='COMMITTED' THEN json_type(p.manifest,'$.ContractVerified') END contract_verified,
               json_extract(i.record,'$.reason') review_reason,
               CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.SessionRows') END session_rows,
-              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.UnassignedRows','$.ReviewReasons') END review_detail
+              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.UnassignedRows','$.ReviewReasons') END review_detail,
+              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.HistoricalCloseBoundaryReview.Reason') END close_reason,
+              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_array_length(p.manifest,'$.HistoricalCloseBoundaryReview.BoundaryExceptions') END close_rows
             {HISTORY_JOINS}
             LEFT JOIN history_item_reviews i ON i.request_id=r.id
             LEFT JOIN history_budget_observations b ON b.request_id=r.id

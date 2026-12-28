@@ -1,6 +1,13 @@
-# r076 停止後能結束並恢復（製作中）
+# r076 停止後能結束並恢復
 
-2026-12-28，Asia/Taipei。以 r075 為基礎。**未封存、未安裝，現役未變更。** 將與「接續收集 MTX 歷史逐筆」的待核對修正併入同一版。
+2026-12-28，Asia/Taipei。以 r075 為基礎。**已離線封存，未安裝，現役未變更。** 已併入 [MTX 待核對的修正](../mtxreview_20261228_001/README.md)，也包含 r075 的[更早日期](../older75_20261225_001/README.md)。換版見 [切換工具](../switch76_20261228_001/README.md)。
+
+- Source `341f2795b48d655dfcd32bf162e0dd1e80c819ae9f7291fef4aa967dcef0d513`
+- `SOURCE_MANIFEST.json` `5b6251e4179e25e5adebcb09711c26e5097f5f40c921fd773bf294d82aa65543`
+- Dashboard Build `531fd3accf603d0699906edafc9147cbe4d444a1b2a2b977e48c3f6b1ab6c181`（與 r075 相同）
+- Retention Policy `6ab30dea2f6669e2aec73cd969d4d554f05b8f0c9e9f7b4d8ce2be6d76e4091d`（只多列入本版自己的來源）
+- 槽收據 `77c213edf6e1f535851e9e230e2f5382c06177999aaa3c8870c131726bff26b1`
+- Source 不含 `policies/mtx_review`，該目錄由程式內的雜湊與槽收據保護。
 
 ## 查明的原因
 
@@ -32,5 +39,6 @@
 
 - 2026-12-28 約 10:30，`work` 52 項通過。09:13 時 `r075` 4 項通過，後者重現「停止收件但不結束」。
 - 手動停止的說明文字沒有專屬測試。
-- 舊版測試尚未對 r076 重跑，會在併入與建置後執行。
+- 14:37 至 14:42 對封存槽 r076：本修正 52、mtxreview 41、older75 37、mtx74 50、hist73 47、fix65 29、night66 30、archive68 31、gap69 16、tick70 13、day72 25、cal71 4 項通過，rows72 與 tail72 通過，UI 43 項通過。
+- hist73 的測試讀取現役帳本，因多了 12/28 而失敗，r075 同樣失敗。已改為只取 12/25 12:00 以前的紀錄，產品未改。
 - 未驗：真實網路中斷、真實憑證到期、Windows 工作實際觸發。

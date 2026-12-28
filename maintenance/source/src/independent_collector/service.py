@@ -39,6 +39,11 @@ def wait_owner_operation(future,timeout,pump,phase):
         except TimeoutError:
             if future.done():raise
 
+def closed_lease(receipt):
+    # Without a confirmed logout the lease stays open. The next start must first prove that
+    # this process ended, through the approved dead owner decision.
+    return 'SESSION_LOST' if receipt.get('session_lost') else 'CLOSED'
+
 class StopResult:
     """Keep one stop Future across host timeouts; completed failures require an explicit retry."""
     def __init__(self):self.future=None
@@ -51,7 +56,8 @@ class StopResult:
             receipt=wait_owner_operation(self.future,timeout,pump,phase)
             progress=receipt.get('progress',{}) if isinstance(receipt,dict) else {}
             no_SDK=progress.get('SDK_constructed') is False and progress.get('login_attempted') is False
-            if not isinstance(receipt,dict) or receipt.get('session_closed') is not True or not (receipt.get('logout_called') is True or no_SDK) or not isinstance(receipt.get('capture'),dict):
+            closed=receipt.get('session_closed') is True and (receipt.get('logout_called') is True or no_SDK) if isinstance(receipt,dict) else False
+            if not (closed or isinstance(receipt,dict) and receipt.get('session_lost')) or not isinstance(receipt.get('capture'),dict):
                 raise RuntimeError('stop_receipt_not_confirmed')
             self.future=None
             return dict(receipt,stop_requested_at=self.requested)
@@ -459,6 +465,8 @@ class Service:
                 elif older:
                     meta['SessionHours']=data_calendar.value
                     if 'ClosedNight' in data_calendar.value:meta['ClosedNightScope']=data_calendar.value['ClosedNight']
+                elif self.current_product=='MTX' and 'ClosedNight' in data_calendar.value:
+                    meta['ClosedNightScope']=data_calendar.value['ClosedNight']
                 elif not self.current_minute and day in CLOSED_NIGHTS:
                     meta['ClosedNightScope']=closed_night(day)
                 if self.current_minute:
@@ -787,7 +795,7 @@ def run(cfg,authorization):
                     observe('archive_stop_signal',archive_maintenance.stop)
                 if stop_requested and stop_result.ready(stop_blocked) and service.pending is None and service.processing is None:
                     try:
-                        receipt=stop_result.collect(owner,15,pump,'STOPPING');atomic(meta/('shutdown_'+boot+'.json'),{**receipt,'resource_supervision':supervision.snapshot(),'writer_final':writer_snapshot(capture.ingress,recent=True)});normal=True;state.lease_state(cfg['run_id'],'CLOSED');break
+                        receipt=stop_result.collect(owner,15,pump,'STOPPING');atomic(meta/('shutdown_'+boot+'.json'),{**receipt,'resource_supervision':supervision.snapshot(),'writer_final':writer_snapshot(capture.ingress,recent=True)});normal=True;state.lease_state(cfg['run_id'],closed_lease(receipt));break
                     except BaseException as error:
                         owner.record_failure(error,'shutdown_host_wait');flush_failures(owner,state,cfg['metadata_root'])
                         state.lease_state(cfg['run_id'],'STOP_BLOCKED');atomic(meta/'stop-blocked.json',{'boot_id':boot,'reason':type(error).__name__,'no_replacement_login':True,'no_force_kill':True,'explicit_stop_required_to_retry':True});stop_blocked=True
@@ -1042,7 +1050,7 @@ def run(cfg,authorization):
                 drain_dashboard_diagnostics()
             flush_failures(owner,state,cfg['metadata_root'])
             if normal:
-                state.lease_state(cfg['run_id'],'CLOSED')
+                state.lease_state(cfg['run_id'],closed_lease(receipt))
                 if gaps:observe('capture_gap_close_checkpoint',lambda:gaps.closed(capture.ingress.run_id,boot,receipt))
                 closure=capture.root/'collector_closure.json' if capture is not None else None
                 if closure and closure.is_file() and receipt.get('capture',{}).get('complete'):
@@ -1057,7 +1065,7 @@ def run(cfg,authorization):
                 supervision_final=supervision.close()
                 observe('resource_close_evidence',lambda:state.evidence('resource_supervision_closed',{**context,'resource_supervision':supervision_final}))
             health_view.close()
-            if normal:atomic(Path(cfg['metadata_root'])/'closed.json',{'boot_id':boot,'run_id':cfg['run_id'],'closed_at':stamp(),'closed_monotonic_ns':time.monotonic_ns(),'Session_logout_called':bool(receipt.get('logout_called')),'Session_closed':True,'SDK_constructed':owner is not None and owner.api is not None,'login_attempts':getattr(owner.api,'login_attempts',0) if owner is not None else 0,'Capture_complete':bool(receipt.get('capture',{}).get('complete')),'no_unknown_tail':bool(receipt.get('capture',{}).get('complete') and capture is not None and capture.ingress.drained()),'resources_peak_observed':resource_peak,'resource_supervision':supervision_final,'stop_reason':monitor['reason'],'raw_live_and_history_kept_separate':True,
+            if normal:atomic(Path(cfg['metadata_root'])/'closed.json',{'boot_id':boot,'run_id':cfg['run_id'],'closed_at':stamp(),'closed_monotonic_ns':time.monotonic_ns(),'Session_logout_called':bool(receipt.get('logout_called')),'Session_closed':not receipt.get('session_lost'),'Session_lost':receipt.get('session_lost'),'SDK_constructed':owner is not None and owner.api is not None,'login_attempts':getattr(owner.api,'login_attempts',0) if owner is not None else 0,'Capture_complete':bool(receipt.get('capture',{}).get('complete')),'no_unknown_tail':bool(receipt.get('capture',{}).get('complete') and capture is not None and capture.ingress.drained()),'resources_peak_observed':resource_peak,'resource_supervision':supervision_final,'stop_reason':monitor['reason'],'raw_live_and_history_kept_separate':True,
                        'diagnostics':{'health_publication_failures':health_view.failures,'health_publication_first_error':health_view.first_error,
                                       'first_observation_errors':first_observation_errors}})
             state.close()

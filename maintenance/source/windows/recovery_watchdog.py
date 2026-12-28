@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 import uuid
@@ -22,8 +23,10 @@ NS = 1_000_000_000
 RECOVERABLE = {
     'active_writer_capacity_evidence_unavailable', 'resource_result_stale',
     'resource_scan_timeout', 'resource_scan_failed', 'resource_supervisor_thread_exited',
-    'C_disk_reserve', 'SDK_reconnect_deadline',
+    'C_disk_reserve', 'SDK_reconnect_deadline', 'own_SDK_session_failure',
 }
+# Link loss and the 24 hour token are expected to return. The hourly, daily and streak limits still apply.
+SESSION_FAULTS = {'SDK_reconnect_deadline', 'own_SDK_session_failure'}
 
 
 def directory(meta):
@@ -48,8 +51,9 @@ def recovery_policy(policy, registry):
 
 def attempt_guard(attempts, reason, run, boot, stopped, now, enabled_at, *,
                   closed_ns, clock_ns, windows_boot, sustained=False):
-    # A reboot or clock step must not age an attempt early. Across OS boots
-    # only credit the current uptime. Preserve UTC checks for old receipts.
+    # Within one Windows boot a clock step must not age an attempt early. Across boots only
+    # UTC measures the time spent powered off. Crediting uptime alone kept recoveries from
+    # 12-11 to 12-21 in the daily limit on 2026-12-28, a PC that is switched off every night.
     latest = max(attempts, default=None, key=lambda a: (a.get('claim_sequence',0),a['at']))
     previous = 0 if not latest or sustained else latest.get('streak',0)
     if previous >= 2:
@@ -63,13 +67,12 @@ def attempt_guard(attempts, reason, run, boot, stopped, now, enabled_at, *,
     if any(a['at']>now for a in attempts):
         raise Blocked('recovery_clock_rollback')
     # Carry forward only still-active time charges in each immutable receipt.
-    # A reboot never subtracts downtime, nor does it resurrect expired charges.
     recent={}
     if latest and 'claim_sequence' in latest:
         if latest['claim_sequence']!=len(attempts):
             raise Blocked('recovery_claim_history_inconsistent')
         debit={**latest['prior_age_ns'],latest['attempt_id']:0}
-        elapsed=clock_ns-(latest['clock_ns'] if latest['windows_boot']==windows_boot else 0)
+        elapsed=clock_ns-latest['clock_ns'] if latest['windows_boot']==windows_boot else int((now-latest['at']).total_seconds()*NS)
     else:
         debit={a['attempt_id']:0 for a in attempts}
         elapsed=clock_ns
@@ -85,12 +88,21 @@ def attempt_guard(attempts, reason, run, boot, stopped, now, enabled_at, *,
             recent[a['attempt_id']]=int(age*NS)
     if len(recent)>=3:
         raise Blocked('recovery_budget_exhausted')
-    if reason!=WRITER_TIMEOUT and latest and latest['at']>=enabled_at and latest['fault']==reason:
+    if reason!=WRITER_TIMEOUT and reason not in SESSION_FAULTS and latest and latest['at']>=enabled_at and latest['fault']==reason:
         raise Blocked('recovery_repeated_fault')
     return 1+previous,recent
 
 
-def verify_shutdown(meta, owner):
+def network_ready():
+    # Windows' own connectivity state. No request is sent and no login attempt is spent.
+    shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    code="if (@(Get-NetConnectionProfile | Where-Object {$_.IPv4Connectivity -eq 'Internet' -or $_.IPv6Connectivity -eq 'Internet'}).Count) {exit 0} else {exit 3}"
+    return subprocess.run([str(shell),'-NoProfile','-NonInteractive','-Command',code],timeout=20,
+                          creationflags=subprocess.CREATE_NO_WINDOW).returncode==0
+
+
+def verify_shutdown(meta, owner, *, lost_session=False):
+    """lost_session also accepts a complete capture whose logout could not reach the broker."""
     run,boot=owner['run_id'],owner['boot_id']
     if not isinstance(boot,str) or len(boot)!=32 or any(c not in '0123456789abcdef' for c in boot):
         raise Blocked('recovery_invalid_boot')
@@ -98,9 +110,13 @@ def verify_shutdown(meta, owner):
     receipt=load(meta/('shutdown_'+boot+'.json'),262144)
     capture=receipt.get('capture') or {}
     stats=capture.get('counters') or {}
+    # Unsubscribing on a dead link also fails. That alone does not make a confirmed logout unclean.
+    keys=('session_closed','logout_called') if lost_session and closed.get('stop_reason') in SESSION_FAULTS else ('complete','session_closed','logout_called')
+    lost=lost_session and isinstance(closed.get('Session_lost'),str) and closed['Session_lost']==receipt.get('session_lost')
     if ((closed.get('run_id'),closed.get('boot_id'))!=(run,boot)
-            or not all(closed.get(k) is True for k in ('Session_closed','Session_logout_called','Capture_complete','no_unknown_tail'))
-            or not all(receipt.get(k) is True for k in ('complete','session_closed','logout_called'))
+            or not all(closed.get(k) is True for k in ('Capture_complete','no_unknown_tail'))
+            or not lost and not all(closed.get(k) is True for k in ('Session_closed','Session_logout_called'))
+            or not lost and not all(receipt.get(k) is True for k in keys)
             or capture.get('complete') is not True or capture.get('writer_alive') is not False
             or capture.get('unknown_tail') is not False or type(capture.get('accepted_not_committed')) is not int
             or capture['accepted_not_committed']!=0
@@ -113,7 +129,7 @@ def verify_shutdown(meta, owner):
         raise Blocked('recovery_metadata_missing')
     from contextlib import closing
     with closing(sqlite3.connect(db_path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.25)) as db:
-        if db.execute("SELECT state FROM leases WHERE id=?",(run,)).fetchone()!=('CLOSED',):
+        if db.execute("SELECT state FROM leases WHERE id=?",(run,)).fetchone()!=('SESSION_LOST' if lost else 'CLOSED',):
             raise Blocked('recovery_lease_not_closed')
         if db.execute("SELECT 1 FROM requests WHERE state IN ('INFLIGHT','UNKNOWN') LIMIT 1").fetchone():
             raise Blocked('recovery_history_inflight_or_unknown')
@@ -123,7 +139,7 @@ def verify_shutdown(meta, owner):
             raise Blocked('recovery_publication_inflight')
         from independent_collector.state import State
         db.row_factory=sqlite3.Row
-        if State.session_blockers(SimpleNamespace(db=db)):
+        if [r['id'] for r in State.session_blockers(SimpleNamespace(db=db))]!=([run] if lost else []):
             raise Blocked('recovery_other_session_unresolved')
         record=db.execute("SELECT record FROM session_owners WHERE run_id=?",(run,)).fetchone()
         if not record or json.loads(record[0])!=owner:
@@ -233,7 +249,7 @@ def claim(registry):
     if (owner.get('source_sha256')!=registry['source_sha256'] or process_info(owner['pid']) is not None
             or owner['run_id']!=op.config['run_id'] or owner['config_sha256']!=digest(op.config)):
         raise Blocked('recovery_source_or_owner_mismatch')
-    closed,shutdown=verify_shutdown(op.meta,owner)
+    closed,shutdown=verify_shutdown(op.meta,owner,lost_session=True)
     fault=closed.get('stop_reason')
     if fault!=WRITER_TIMEOUT and fault not in RECOVERABLE:
         raise Blocked('recovery_fault_requires_operator')
@@ -259,6 +275,8 @@ def claim(registry):
                   closed_ns=closed['closed_monotonic_ns'],clock_ns=time.monotonic_ns(),windows_boot=windows_boot,sustained=sustained)
     if shutil.disk_usage(op.template['live_storage_root']).free<=op.template['minimum_free_bytes']:
         raise Blocked('recovery_C_disk_reserve')
+    if fault in SESSION_FAULTS and not network_ready():
+        raise Blocked('recovery_network_unavailable')
     proof=writer_closure(op.template['live_storage_root'],owner,closed,shutdown) if fault==WRITER_TIMEOUT else None
     # Collector preflight will recheck policy, Singleton, disk, authenticated Owner and clean history.
     # The independent watchdog never grants/bypasses any of those qualifications.

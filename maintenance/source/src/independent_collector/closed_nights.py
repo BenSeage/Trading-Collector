@@ -23,6 +23,17 @@ def planned(civil):
     return dict(query_date=civil, day=day, session='night', start=start, end=end)
 
 
+def holiday_night(cfg, live, civil):
+    """Any reviewed night that ended on a date without a trading day, for MTX. None when there is no such night."""
+    from .historical_calendar import YEARS, archive
+    for cal in (archive(cfg.get('tmf_historical_calendar_sha256')), live):
+        if cal is None or civil in cal.dates:continue
+        for s in cal.sessions:
+            if s['kind'] == 'night' and s['end'][:10] == civil and (cal is live) == (int(s['trading_date'][:4]) not in YEARS):
+                return cal, dict(query_date=civil, day=s['trading_date'], session='night', start=s['start'], end=s['end'])
+    return None
+
+
 def scope(calendar, civil):
     """The same night, only when the given calendar agrees exactly."""
     night = calendar.value.get('ClosedNight') or planned(civil)

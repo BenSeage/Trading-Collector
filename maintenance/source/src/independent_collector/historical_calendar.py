@@ -21,6 +21,13 @@ def for_request(cfg, day, live, product='TMF'):
     from .older_days import day_calendar, is_older
     if is_older(cfg, product, day):
         return day_calendar(day)
+    if product == 'MTX':
+        from .closed_nights import NIGHTS, holiday_night
+        found = None if day in NIGHTS else holiday_night(cfg, live, day)
+        if found:
+            value = {**found[0].value, 'ClosedNight': found[1]}
+            cal = Calendar(value); cal.sha256 = digest(value)
+            return cal
     if int(day[:4]) in YEARS:
         cal = archive(cfg.get('tmf_historical_calendar_sha256'))
         if cal is not None:

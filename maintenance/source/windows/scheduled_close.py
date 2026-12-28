@@ -71,14 +71,15 @@ def drain(op, audit):
             time.sleep(.5)
     if op.launch_in_progress():
         raise Blocked('launch_unresolved')
-    closed, receipt = verify_shutdown(op.meta, owner)
+    closed, receipt = verify_shutdown(op.meta, owner, lost_session=True)
     counters = receipt['capture']['counters']
     if any(counters.get(k) != 0 for k in ('QueueDepth','WriterInFlight','SnapshotInFlight',
                                           'DroppedEvents','QueueOverflow','CaptureErrors')):
         raise Blocked('scheduled_capture_not_clean')
     audit.update(closed_at=closed['closed_at'], reason=closed['stop_reason'],
                  accepted=counters['Accepted'], committed=counters['CommittedEvents'],
-                 logout=True, lease='CLOSED', owner_exited=True)
+                 logout=closed['Session_logout_called'], lease='SESSION_LOST' if closed.get('Session_lost') else 'CLOSED',
+                 owner_exited=True)
 
 
 def coordinate(op, folder, poweroff):

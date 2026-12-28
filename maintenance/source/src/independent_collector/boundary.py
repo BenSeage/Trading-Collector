@@ -18,11 +18,14 @@ def classify(payload,meta,calendar,info,roundtrip):
     result={'Policy':dict(POLICY),'PolicySHA256':POLICY_SHA,'EligibleNonblockingBoundaryOnly':False,
             'BoundaryExceptions':[],'OriginalReviewReasons':list(info.get('ReviewReasons',[]))}
     def reject(reason):return {**result,'Reason':reason}
-    if meta.get('requested_contract')!='TMFR1' or meta.get('requested_query_type')!='AllDay' or meta.get('source')!='Shioaji_HistoricalTicks':return reject('not_authorized_historical_TMF_AllDay_source')
+    if meta.get('requested_contract') not in ('TMFR1','MXFR1') or meta.get('requested_query_type')!='AllDay' or meta.get('source')!='Shioaji_HistoricalTicks':return reject('not_authorized_historical_TMF_AllDay_source')
     day=meta.get('requested_date')
+    # An MTX night asked under a civil holiday. Its own calendar holds the night, so no day session is needed.
+    closed=meta.get('ClosedNightScope') if meta['requested_contract']=='MXFR1' else None
+    if closed:day=closed['day']
     try:completed=calendar.completed(aware(meta.get('fetched_at') or meta.get('FetchedAt')))
     except (TypeError,ValueError):return reject('completed_day_evidence_missing')
-    if day not in completed or info.get('OfficialTradingDate')!=day:return reject('official_day_not_completed_or_mismatched')
+    if (not closed and day not in completed) or info.get('MappedOfficialTradingDate' if closed else 'OfficialTradingDate')!=day:return reject('official_day_not_completed_or_mismatched')
     if not all(roundtrip.get(k) is True for k in ['Verified','RawDecodedBytesSHAEqual','AllParquetColumnsRowsEqual']):return reject('full_roundtrip_not_verified')
     if info.get('SchemaIntegrity')!='VALIDATED' or info.get('TemporalIntegrity')!='VALIDATED' or info.get('MissingSDKFields') or info.get('NullValueFields'):return reject('schema_or_temporal_block')
     if result['OriginalReviewReasons']!=['session_coverage_partial']:return reject('not_isolated_session_boundary_review')
@@ -35,7 +38,8 @@ def classify(payload,meta,calendar,info,roundtrip):
     if not metrics.get('ValidTwoSidedQuoteRows') or any(metrics.get(k,0) for k in ['MissingQuoteRows','NegativeValueRows','NonFiniteRows','InvalidQuoteTypeRows','LockedQuoteRows','CrossedQuoteRows']):return reject('other_quote_quality_block')
     expected={s['kind'] for s in calendar.sessions if s['trading_date']==day}
     coverage=info.get('SessionCoverage',{})
-    if 'day' not in expected or set(coverage.get('ExpectedSessions',[]))!=expected:return reject(NO_NIGHT)
+    if closed:expected={'night'}
+    if not closed and 'day' not in expected or set(coverage.get('ExpectedSessions',[]))!=expected:return reject(NO_NIGHT)
     intervals=sorted([(wall_ns(s['begin']),wall_ns(s['finish']),s) for s in calendar.sessions],key=lambda x:x[0]);starts=[s[0] for s in intervals]
     target=[v for v in intervals if v[2]['trading_date']==day];seen=set();counts=Counter()
     for row,t in enumerate(times):

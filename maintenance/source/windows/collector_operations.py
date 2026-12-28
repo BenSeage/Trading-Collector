@@ -477,10 +477,12 @@ class Operations:
             sys.path[:0] = [str(self.root/'src'),self.registry['workspace']]
             from independent_collector.state import State
             with startup_ledger(self.meta / 'jobs.sqlite3', 'start_recovery_claim', .25) as db:
-                # An older watchdog claim fences only its own launch. Other runs
-                # still need service.run's locked owner decision before lease/login.
+                # An older watchdog claim fences only its own launch. Once that launch has
+                # registered its owner, service.run's locked owner decision covers it like
+                # any other run. A power cut must not block every later start.
+                owners = {row[0] for row in db.execute('SELECT run_id FROM session_owners')}
                 if (not claimed.issubset(row[0] for row in db.execute('SELECT id FROM leases'))
-                        or any(lease["id"] in claimed for lease in State.session_blockers(SimpleNamespace(db=db)))):
+                        or any(lease["id"] in claimed - owners for lease in State.session_blockers(SimpleNamespace(db=db)))):
                     raise Blocked('recovery_prior_start_unresolved')
         receipt_path = self.auth_path.parent / 'START_RECEIPT.json'
         if not receipt_path.is_file():
@@ -525,6 +527,9 @@ class Operations:
                 raise Blocked('停止受阻：保留原連線 與收據，請人工接管；不強殺、不自動重試。')
             if health.get('state') == 'STOPPED_CLEAN' and process_info(owner['pid']) is None:
                 receipt = health['close_receipt']
+                if receipt.get('Session_lost'):
+                    print('程序已結束。連線在停止前已中斷，無法向券商確認登出。行情保存完整：' + confirmation(receipt.get('Capture_complete')) + '；未知尾端已排除：' + confirmation(receipt.get('no_unknown_tail')))
+                    return
                 if not receipt.get('Session_closed') or not receipt.get('Session_logout_called'):
                     raise Blocked('正常登出收據未完整確認；不宣稱已安全關閉，不重新登入。')
                 print('連線已正常關閉。行情保存完整：' + confirmation(receipt.get('Capture_complete')) + '；未知尾端已排除：' + confirmation(receipt.get('no_unknown_tail')))

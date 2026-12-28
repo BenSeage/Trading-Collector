@@ -36,6 +36,10 @@ def snapshot(path):
             if name in ('evidence','capture_coverage_index'):continue
             cur=src.execute(f'SELECT * FROM "{name}"')
             out.executemany(f'INSERT INTO "{name}" VALUES({",".join("?"*len(cur.description))})',cur)
+        # These checks are fixed at 2026-12-25 12:00. Later answers have their own checks.
+        late="SELECT id FROM requests WHERE at>1798171200"
+        for t,k in (('history_item_reviews','request_id'),('gap_repair_requests','request_id'),('history_dispatch','request_id'),('publication','id')):out.execute(f'DELETE FROM {t} WHERE {k} IN ({late})')
+        out.execute("DELETE FROM jobs WHERE day>'2026-12-25'");out.execute('DELETE FROM requests WHERE at>1798171200')
         for sql in later:out.execute(sql)
         out.commit()
 BASE=T/'base.sqlite3';snapshot(BASE)

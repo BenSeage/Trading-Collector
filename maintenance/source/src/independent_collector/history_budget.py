@@ -204,15 +204,17 @@ def mtx_progress(requests, dates, uncertain=()):
     """Counted from the request ledger, so nothing else has to agree with it. Six closed nights are asked
     under a civil date and some dates are unconfirmed. They are fetched, but not counted as trading days."""
     from .closed_nights import NIGHTS
+    from .mtx_review import nights_held, problem, repaired, settled
     from .older_days import CLOSED
+    held = nights_held(requests)
     days = [d for d in dates if d not in NIGHTS and d not in uncertain]
     asked = {r['day']: r for r in requests if r.get('product') == 'MTX' and r['state'] != 'NOT_DISPATCHED'}
     latest = [r['state'] for r in asked.values() if r.get('reason') != CLOSED][-MTX_FAILURE_STOP:]
     counted = [asked[d] for d in days if d in asked]
-    done = [r for r in counted if r.get('publication_state') == 'COMMITTED']
-    return {'product': 'MTX', 'target_days': len(days), 'saved_days': len(done),
-            'partial_days': sum(r.get('validation_status') == 'PARTIAL' for r in done),
-            'failed_days': sum(r['state'] in ('FAILED', 'UNKNOWN') and r.get('publication_state') != 'COMMITTED' for r in counted),
+    done = [r for r in counted if r.get('publication_state') == 'COMMITTED' or repaired(r)]
+    return {'product': 'MTX', 'review_problem': problem(), 'target_days': len(days), 'saved_days': len(done),
+            'partial_days': sum(r.get('validation_status') == 'PARTIAL' and not settled(r, held) for r in done),
+            'failed_days': sum(r['state'] in ('FAILED', 'UNKNOWN') and r.get('publication_state') != 'COMMITTED' and not repaired(r) for r in counted),
             'stopped': latest == ['FAILED'] * MTX_FAILURE_STOP,
             'queued_days': sum(d not in asked for d in dates),
             'first_day': min(days, default=None), 'last_day': max(days, default=None),
@@ -222,7 +224,7 @@ def mtx_progress(requests, dates, uncertain=()):
 
 def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, context):
     from .older_days import progress as older_progress
-    from .schedule import mtx_older_job, mtx_plan, plan
+    from .schedule import mtx_night_jobs, mtx_older_job, mtx_plan, plan
     from .state import history_work_key
 
     state, window_reason = market_scope(calendar, cfg, now)
@@ -283,8 +285,10 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
     planned = [j for j in planned if history_work_key(j['day'],repair=j.get('repair'),minute=j.get('minute')) not in blocked_work]
     following = mtx_plan(calendar, cfg, now)
     mtx = mtx_progress(requests, [j['day'] for j in following], calendar.value.get('quarantined_dates', ())) if following else None
-    following = [j for j in following if history_work_key(j['day'],product='MTX') not in blocked_work]
+    nights = mtx_night_jobs(calendar, cfg, requests) if following else []
+    following = [j for j in following + nights if history_work_key(j['day'],product='MTX') not in blocked_work]
     if mtx:
+        mtx['queued_days'] = len(following)
         # One weekday at a time: its answer decides whether an older one is asked at all.
         mtx['older'] = older_progress(cfg, requests)
         if not following and mtx['older'] and mtx['older']['next_day']:following = [mtx_older_job(mtx['older']['next_day'])]

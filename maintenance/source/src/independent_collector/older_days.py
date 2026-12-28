@@ -7,7 +7,6 @@ FIRST_FIXED_HOURS = '2017-05-16'  # day 08:45-13:45 and night 15:00-05:00 apply 
 DOCUMENTED_FIRST = '2020-03-22'   # the broker's stated first day of futures ticks, only for the progress estimate
 EMPTY = 'empty_response_not_holiday_or_no_trade_proof'
 CLOSED = 'no_trades_market_closed'
-NIGHT_ONLY_MISSING = '[0,["session_coverage_partial"]]'  # no row outside the hours and nothing else to review
 SUPPLY_END = 15  # empty weekdays in a row. The longest market holiday since 2020 is eight.
 
 
@@ -41,6 +40,8 @@ def asked_days(requests):
 def progress(cfg, requests):
     """Counts of the older range and the next weekday to ask, None once the supply has ended."""
     if not cfg.get('historical_mtx_enabled') or not cfg.get('historical_mtx_floor_date'):return None
+    from .mtx_review import nights_held, settled
+    held = nights_held(requests)
     asked = asked_days(requests); found = []; empty = 0; following = None
     for d in walk(cfg):
         if d not in asked:following = d; break
@@ -49,8 +50,8 @@ def progress(cfg, requests):
     kinds = dict(found); opened = [d for d, k in found if k == 'open']; partial = 0
     for (d, k), (_, previous) in zip(found, found[1:] + [(None, 'unconfirmed')]):
         # The first open day after a holiday has no night of its own. That is not a gap.
-        r = asked[d]; normal = previous in ('closed', 'night_only') and d + '/night' not in (r.get('session_rows') or '') and r.get('review_detail') == NIGHT_ONLY_MISSING
-        partial += k in ('open', 'night_only') and r.get('validation_status') == 'PARTIAL' and not normal
+        r = asked[d]; ended = previous in ('closed', 'night_only')
+        partial += k in ('open', 'night_only') and r.get('validation_status') == 'PARTIAL' and not settled(r, held | {d} if ended else held)
     begin = walk(cfg); expected = sum(d >= DOCUMENTED_FIRST for d in begin)
     return {'saved_days': len(opened), 'partial_days': partial, 'failed_days': sum(k in ('failed', 'unconfirmed') for k in kinds.values()),
             'closed_days': sum(k in ('closed', 'night_only') for k in kinds.values()) - (empty if following is None else 0),
