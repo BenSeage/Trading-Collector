@@ -157,6 +157,21 @@ def limits():
     for fault in ('SDK_reconnect_deadline','own_SDK_session_failure'):
         check(fault+' may recover again later',go([past(5,fault,1)],fault) is None)
         check(fault+' keeps the hourly limit',go([past(.5,fault,1)],fault)=='recovery_budget_exhausted')
+    def boots(hours,boot='k0'):
+        """Attempts as the watchdog itself records them, oldest first."""
+        out=[]
+        for n,h in enumerate(hours,1):
+            row=past(h,'active_writer_capacity_evidence_unavailable',n);row['windows_boot']=boot
+            row['prior_age_ns']={a['attempt_id']:int((row['at']-a['at']).total_seconds()*dog.NS) for a in out if (row['at']-a['at']).total_seconds()<86400}
+            out.append(row)
+        return out
+    writer=dog.WRITER_TIMEOUT
+    old=boots((335,265,154));old[2]['prior_age_ns']={old[0]['attempt_id']:71115*dog.NS,old[1]['attempt_id']:62577*dog.NS}
+    check('recoveries from earlier weeks no longer fill the daily limit',go(old,writer) is None)
+    check('three recoveries within a day still stop it across a restart',go(boots((20,12,5)),writer)=='recovery_budget_exhausted')
+    check('a restart does not lift the hourly limit',go(boots((.5,)),writer)=='recovery_budget_exhausted')
+    stepped=past(5,writer,1);stepped['clock_ns']=clock-600*dog.NS
+    check('a clock step within one boot does not lift the hourly limit',go([stepped],writer)=='recovery_budget_exhausted')
     check('other repeated faults still need the operator',go([past(5,'resource_scan_failed',1)],'resource_scan_failed')=='recovery_repeated_fault')
 
 def close_daily(ws):
