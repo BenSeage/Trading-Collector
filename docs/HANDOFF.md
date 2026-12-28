@@ -2,7 +2,7 @@
 
 **2026-12-28 14:50，Asia/Taipei。r076 已離線封存，未部署，未取得核准。現役仍為 IMDC-001-r074，Run 未動。** r076 以 r075 為基礎，併入停止後恢復、恢復次數計算及 MTX 待核對三項修正。Source `341f2795b48d655dfcd32bf162e0dd1e80c819ae9f7291fef4aa967dcef0d513`，SOURCE_MANIFEST `5b6251e4179e25e5adebcb09711c26e5097f5f40c921fd773bf294d82aa65543`，槽收據 `77c213edf6e1f535851e9e230e2f5382c06177999aaa3c8870c131726bff26b1`。`slots/CURRENT.json` 為 `r076 / offlineOnly=true`，`maintenance/source` 現為 r076。
 - **測試**：新舊測試全部通過，見 [紀錄](../maintenance/records/stop76_20261228_001/README.md)。[切換工具](../maintenance/records/switch76_20261228_001/README.md) 演練 13 種情境 167 項通過，第一次有 1 種情境失敗，原因推測為程序編號重用，未證實。14:49 對現役唯讀 `check`，阻擋為 `final_approval_missing`，以及距夜盤開盤不足 30 分鐘。
-- **安裝前提**：Trading Engine 先支援並安裝認得 r076 的版本，使用者另行核准。核准時須說明自動重新登入與次數計算的取捨，見 [D28](DECISIONS.md)。
+- **安裝前提**：Trading Engine 先支援並安裝認得 r076 的版本，使用者另行核准。該專案 14:52 回覆（自述）：雜湊相符，Engine 本體不必改版，只有背景的夜盤尾盤核對工作要加入 r076，預計 12/29 休市時測試，再請使用者核准。在它裝好並讀回前先換 r076，需要尾盤複核的 TMF 夜盤會被拒收，因此維持 r074。核准時須說明自動重新登入與次數計算的取捨，見 [D28](DECISIONS.md)。
 - **未驗**：真實斷線、真實憑證到期、夜盤查詢與更早日期的真實回應。
 - **下一個安全動作**：等使用者答覆與 Engine 支援，再於休市換版。12/29 開盤後唯讀核對 05:20 關機、開機啟動與收件。編輯前 HEAD 與上游為 `b0dcc34`。
 
