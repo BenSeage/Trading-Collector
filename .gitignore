@@ -246,6 +246,11 @@
 !/maintenance/records/archive68_20261224_001/README.md
 !/maintenance/records/archive68_20261224_001/run_tests.py
 !/maintenance/records/archive68_20261224_001/rehearse.py
+!/maintenance/records/stop76_20261228_001/
+/maintenance/records/stop76_20261228_001/*
+!/maintenance/records/stop76_20261228_001/README.md
+!/maintenance/records/stop76_20261228_001/run_tests.py
+!/maintenance/records/stop76_20261228_001/child.py
 !/maintenance/records/switch66_20261224_001/
 /maintenance/records/switch66_20261224_001/*
 !/maintenance/records/switch66_20261224_001/README.md
