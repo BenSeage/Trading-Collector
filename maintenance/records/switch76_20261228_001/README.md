@@ -1,6 +1,6 @@
 # r074 → r076 切換與退回工具
 
-工作識別 `switch76_20261228_001`。2026-12-28 製作並在隔離環境演練，**未對現役執行，未取得核准，`APPROVAL.json` 未建立**。12/25 的核准只及於 r075。沿用 [r075 工具](../switch75_20261225_001/README.md) 的步驟，停止、啟動、登入各一次，並更新四項 Windows 工作。內容見 [停止後恢復](../stop76_20261228_001/README.md)、[MTX 待核對](../mtxreview_20261228_001/README.md) 與 [更早日期](../older75_20261225_001/README.md)。
+工作識別 `switch76_20261228_001`。2026-12-28 製作並在隔離環境演練，**未對現役執行，`APPROVAL.json` 未建立**。使用者 2026-12-28 15:19 同意安裝 r076，條件是 Trading Engine 先支援並讀回，且在休市時段執行。範圍為停止並啟動一次、登入一次、更新四項 Windows 工作，並允許之後在斷線或憑證到期時自動重新登入。尚未執行。12/25 的核准只及於 r075。沿用 [r075 工具](../switch75_20261225_001/README.md) 的步驟，停止、啟動、登入各一次，並更新四項 Windows 工作。內容見 [停止後恢復](../stop76_20261228_001/README.md)、[MTX 待核對](../mtxreview_20261228_001/README.md) 與 [更早日期](../older75_20261225_001/README.md)。
 
 - 設定只新增 `historical_mtx_floor_date`。
 - **與先前工具不同**：r076 改了 `collector_operations.py`、`recovery_watchdog.py`、`scheduled_close.py`。`tools/collector-operations` 的同名檔在安裝時一併替換，退回時還原。其他共用檔必須與目標相同，否則拒絕。
