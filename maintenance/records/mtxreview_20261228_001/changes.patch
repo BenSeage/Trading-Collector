@@ -1,0 +1,265 @@
+diff --git a/src/independent_collector/boundary.py b/src/independent_collector/boundary.py
+index 49b1fd7..7381ff4 100644
+--- a/src/independent_collector/boundary.py
++++ b/src/independent_collector/boundary.py
+@@ -18,11 +18,14 @@ def classify(payload,meta,calendar,info,roundtrip):
+     result={'Policy':dict(POLICY),'PolicySHA256':POLICY_SHA,'EligibleNonblockingBoundaryOnly':False,
+             'BoundaryExceptions':[],'OriginalReviewReasons':list(info.get('ReviewReasons',[]))}
+     def reject(reason):return {**result,'Reason':reason}
+-    if meta.get('requested_contract')!='TMFR1' or meta.get('requested_query_type')!='AllDay' or meta.get('source')!='Shioaji_HistoricalTicks':return reject('not_authorized_historical_TMF_AllDay_source')
++    if meta.get('requested_contract') not in ('TMFR1','MXFR1') or meta.get('requested_query_type')!='AllDay' or meta.get('source')!='Shioaji_HistoricalTicks':return reject('not_authorized_historical_TMF_AllDay_source')
+     day=meta.get('requested_date')
++    # An MTX night asked under a civil holiday. Its own calendar holds the night, so no day session is needed.
++    closed=meta.get('ClosedNightScope') if meta['requested_contract']=='MXFR1' else None
++    if closed:day=closed['day']
+     try:completed=calendar.completed(aware(meta.get('fetched_at') or meta.get('FetchedAt')))
+     except (TypeError,ValueError):return reject('completed_day_evidence_missing')
+-    if day not in completed or info.get('OfficialTradingDate')!=day:return reject('official_day_not_completed_or_mismatched')
++    if (not closed and day not in completed) or info.get('MappedOfficialTradingDate' if closed else 'OfficialTradingDate')!=day:return reject('official_day_not_completed_or_mismatched')
+     if not all(roundtrip.get(k) is True for k in ['Verified','RawDecodedBytesSHAEqual','AllParquetColumnsRowsEqual']):return reject('full_roundtrip_not_verified')
+     if info.get('SchemaIntegrity')!='VALIDATED' or info.get('TemporalIntegrity')!='VALIDATED' or info.get('MissingSDKFields') or info.get('NullValueFields'):return reject('schema_or_temporal_block')
+     if result['OriginalReviewReasons']!=['session_coverage_partial']:return reject('not_isolated_session_boundary_review')
+@@ -35,7 +38,8 @@ def classify(payload,meta,calendar,info,roundtrip):
+     if not metrics.get('ValidTwoSidedQuoteRows') or any(metrics.get(k,0) for k in ['MissingQuoteRows','NegativeValueRows','NonFiniteRows','InvalidQuoteTypeRows','LockedQuoteRows','CrossedQuoteRows']):return reject('other_quote_quality_block')
+     expected={s['kind'] for s in calendar.sessions if s['trading_date']==day}
+     coverage=info.get('SessionCoverage',{})
+-    if 'day' not in expected or set(coverage.get('ExpectedSessions',[]))!=expected:return reject(NO_NIGHT)
++    if closed:expected={'night'}
++    if not closed and 'day' not in expected or set(coverage.get('ExpectedSessions',[]))!=expected:return reject(NO_NIGHT)
+     intervals=sorted([(wall_ns(s['begin']),wall_ns(s['finish']),s) for s in calendar.sessions],key=lambda x:x[0]);starts=[s[0] for s in intervals]
+     target=[v for v in intervals if v[2]['trading_date']==day];seen=set();counts=Counter()
+     for row,t in enumerate(times):
+diff --git a/src/independent_collector/closed_nights.py b/src/independent_collector/closed_nights.py
+index 851cabd..9c64421 100644
+--- a/src/independent_collector/closed_nights.py
++++ b/src/independent_collector/closed_nights.py
+@@ -23,6 +23,17 @@ def planned(civil):
+     return dict(query_date=civil, day=day, session='night', start=start, end=end)
+ 
+ 
++def holiday_night(cfg, live, civil):
++    """Any reviewed night that ended on a date without a trading day, for MTX. None when there is no such night."""
++    from .historical_calendar import YEARS, archive
++    for cal in (archive(cfg.get('tmf_historical_calendar_sha256')), live):
++        if cal is None or civil in cal.dates:continue
++        for s in cal.sessions:
++            if s['kind'] == 'night' and s['end'][:10] == civil and (cal is live) == (int(s['trading_date'][:4]) not in YEARS):
++                return cal, dict(query_date=civil, day=s['trading_date'], session='night', start=s['start'], end=s['end'])
++    return None
++
++
+ def scope(calendar, civil):
+     """The same night, only when the given calendar agrees exactly."""
+     night = calendar.value.get('ClosedNight') or planned(civil)
+diff --git a/src/independent_collector/historical_calendar.py b/src/independent_collector/historical_calendar.py
+index 51031eb..d81a1fb 100644
+--- a/src/independent_collector/historical_calendar.py
++++ b/src/independent_collector/historical_calendar.py
+@@ -21,6 +21,13 @@ def for_request(cfg, day, live, product='TMF'):
+     from .older_days import day_calendar, is_older
+     if is_older(cfg, product, day):
+         return day_calendar(day)
++    if product == 'MTX':
++        from .closed_nights import NIGHTS, holiday_night
++        found = None if day in NIGHTS else holiday_night(cfg, live, day)
++        if found:
++            value = {**found[0].value, 'ClosedNight': found[1]}
++            cal = Calendar(value); cal.sha256 = digest(value)
++            return cal
+     if int(day[:4]) in YEARS:
+         cal = archive(cfg.get('tmf_historical_calendar_sha256'))
+         if cal is not None:
+diff --git a/src/independent_collector/history_budget.py b/src/independent_collector/history_budget.py
+index 6221725..391d4f3 100644
+--- a/src/independent_collector/history_budget.py
++++ b/src/independent_collector/history_budget.py
+@@ -204,15 +204,17 @@ def mtx_progress(requests, dates, uncertain=()):
+     """Counted from the request ledger, so nothing else has to agree with it. Six closed nights are asked
+     under a civil date and some dates are unconfirmed. They are fetched, but not counted as trading days."""
+     from .closed_nights import NIGHTS
++    from .mtx_review import nights_held, problem, repaired, settled
+     from .older_days import CLOSED
++    held = nights_held(requests)
+     days = [d for d in dates if d not in NIGHTS and d not in uncertain]
+     asked = {r['day']: r for r in requests if r.get('product') == 'MTX' and r['state'] != 'NOT_DISPATCHED'}
+     latest = [r['state'] for r in asked.values() if r.get('reason') != CLOSED][-MTX_FAILURE_STOP:]
+     counted = [asked[d] for d in days if d in asked]
+-    done = [r for r in counted if r.get('publication_state') == 'COMMITTED']
+-    return {'product': 'MTX', 'target_days': len(days), 'saved_days': len(done),
+-            'partial_days': sum(r.get('validation_status') == 'PARTIAL' for r in done),
+-            'failed_days': sum(r['state'] in ('FAILED', 'UNKNOWN') and r.get('publication_state') != 'COMMITTED' for r in counted),
++    done = [r for r in counted if r.get('publication_state') == 'COMMITTED' or repaired(r)]
++    return {'product': 'MTX', 'review_problem': problem(), 'target_days': len(days), 'saved_days': len(done),
++            'partial_days': sum(r.get('validation_status') == 'PARTIAL' and not settled(r, held) for r in done),
++            'failed_days': sum(r['state'] in ('FAILED', 'UNKNOWN') and r.get('publication_state') != 'COMMITTED' and not repaired(r) for r in counted),
+             'stopped': latest == ['FAILED'] * MTX_FAILURE_STOP,
+             'queued_days': sum(d not in asked for d in dates),
+             'first_day': min(days, default=None), 'last_day': max(days, default=None),
+@@ -222,7 +224,7 @@ def mtx_progress(requests, dates, uncertain=()):
+ 
+ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, context):
+     from .older_days import progress as older_progress
+-    from .schedule import mtx_older_job, mtx_plan, plan
++    from .schedule import mtx_night_jobs, mtx_older_job, mtx_plan, plan
+     from .state import history_work_key
+ 
+     state, window_reason = market_scope(calendar, cfg, now)
+@@ -283,8 +285,10 @@ def dynamic_eligibility(calendar, cfg, now, requests, jobs, usage, free_bytes, c
+     planned = [j for j in planned if history_work_key(j['day'],repair=j.get('repair'),minute=j.get('minute')) not in blocked_work]
+     following = mtx_plan(calendar, cfg, now)
+     mtx = mtx_progress(requests, [j['day'] for j in following], calendar.value.get('quarantined_dates', ())) if following else None
+-    following = [j for j in following if history_work_key(j['day'],product='MTX') not in blocked_work]
++    nights = mtx_night_jobs(calendar, cfg, requests) if following else []
++    following = [j for j in following + nights if history_work_key(j['day'],product='MTX') not in blocked_work]
+     if mtx:
++        mtx['queued_days'] = len(following)
+         # One weekday at a time: its answer decides whether an older one is asked at all.
+         mtx['older'] = older_progress(cfg, requests)
+         if not following and mtx['older'] and mtx['older']['next_day']:following = [mtx_older_job(mtx['older']['next_day'])]
+diff --git b/src/independent_collector/mtx_review.py b/src/independent_collector/mtx_review.py
+new file mode 100644
+index 0000000..c798095
+--- /dev/null
++++ b/src/independent_collector/mtx_review.py
+@@ -0,0 +1,52 @@
++"""Which MTX answers marked PARTIAL or FAILED are settled. Originals and their status never change.
++New answers carry their own close review. The first 587 days were stored before it covered MTX, so
++they are settled by a pinned replay of exactly those answers."""
++import json
++from functools import lru_cache
++from pathlib import Path
++from .boundary import NO_NIGHT
++
++ROOT = Path(__file__).resolve().parents[2]/'policies'/'mtx_review'
++PIN = 'e49fb52526042363c7a2d1190963409d14885a045858f7f49ef8c66dc93d14c9'
++SESSION_ONLY = ['session_coverage_partial']
++
++
++@lru_cache(maxsize=1)
++def release():
++    from hashlib import sha256
++    b = (ROOT/'manifest.json').read_bytes()
++    if sha256(b).hexdigest() != PIN:raise ValueError('mtx_review_manifest_changed')
++    return json.loads(b)['entries']
++
++
++def nights_held(requests):
++    """Trading days whose MTX night is stored, under its own date or the holiday it ended on."""
++    return {key[:10] for r in requests if r.get('product') == 'MTX' and r.get('session_rows')
++            for key in json.loads(r['session_rows']) if key.endswith('/night')}
++
++
++def problem():
++    """Why the pinned replay cannot be used, or None. Its days then stay listed for review, and history goes on."""
++    try:release()
++    except (OSError, ValueError) as error:return str(error) if isinstance(error, ValueError) else 'mtx_review_manifest_unreadable'
++
++
++def entry(row):
++    found = None if problem() else release().get(row['id'])
++    return found if found and found['day'] == row['day'] else None
++
++
++def repaired(row):
++    """A failed answer whose order was restored from its own kept response."""
++    found = entry(row)
++    return bool(found and found['category'] == 'REPAIRED_ORDER' and row['state'] == 'FAILED')
++
++
++def settled(row, held):
++    found = entry(row)
++    if found:return not found['needs_night'] or row['day'] in held
++    if row.get('close_reason') == 'isolated_historical_close_exception':return True
++    # Only the night is missing and it is held elsewhere. Every other row was checked by the close review.
++    unassigned, reasons = json.loads(row.get('review_detail') or '[null,[]]')
++    return (row['day'] in held and reasons == SESSION_ONLY and row.get('close_reason') == NO_NIGHT
++            and unassigned == (row.get('close_rows') or 0) and row['day'] + '/day' in (row.get('session_rows') or ''))
+diff --git a/src/independent_collector/older_days.py b/src/independent_collector/older_days.py
+index 2021cfc..8d39c8a 100644
+--- a/src/independent_collector/older_days.py
++++ b/src/independent_collector/older_days.py
+@@ -7,7 +7,6 @@ FIRST_FIXED_HOURS = '2017-05-16'  # day 08:45-13:45 and night 15:00-05:00 apply
+ DOCUMENTED_FIRST = '2020-03-22'   # the broker's stated first day of futures ticks, only for the progress estimate
+ EMPTY = 'empty_response_not_holiday_or_no_trade_proof'
+ CLOSED = 'no_trades_market_closed'
+-NIGHT_ONLY_MISSING = '[0,["session_coverage_partial"]]'  # no row outside the hours and nothing else to review
+ SUPPLY_END = 15  # empty weekdays in a row. The longest market holiday since 2020 is eight.
+ 
+ 
+@@ -41,6 +40,8 @@ def asked_days(requests):
+ def progress(cfg, requests):
+     """Counts of the older range and the next weekday to ask, None once the supply has ended."""
+     if not cfg.get('historical_mtx_enabled') or not cfg.get('historical_mtx_floor_date'):return None
++    from .mtx_review import nights_held, settled
++    held = nights_held(requests)
+     asked = asked_days(requests); found = []; empty = 0; following = None
+     for d in walk(cfg):
+         if d not in asked:following = d; break
+@@ -49,8 +50,8 @@ def progress(cfg, requests):
+     kinds = dict(found); opened = [d for d, k in found if k == 'open']; partial = 0
+     for (d, k), (_, previous) in zip(found, found[1:] + [(None, 'unconfirmed')]):
+         # The first open day after a holiday has no night of its own. That is not a gap.
+-        r = asked[d]; normal = previous in ('closed', 'night_only') and d + '/night' not in (r.get('session_rows') or '') and r.get('review_detail') == NIGHT_ONLY_MISSING
+-        partial += k in ('open', 'night_only') and r.get('validation_status') == 'PARTIAL' and not normal
++        r = asked[d]; ended = previous in ('closed', 'night_only')
++        partial += k in ('open', 'night_only') and r.get('validation_status') == 'PARTIAL' and not settled(r, held | {d} if ended else held)
+     begin = walk(cfg); expected = sum(d >= DOCUMENTED_FIRST for d in begin)
+     return {'saved_days': len(opened), 'partial_days': partial, 'failed_days': sum(k in ('failed', 'unconfirmed') for k in kinds.values()),
+             'closed_days': sum(k in ('closed', 'night_only') for k in kinds.values()) - (empty if following is None else 0),
+diff --git a/src/independent_collector/schedule.py b/src/independent_collector/schedule.py
+index 9e873b5..9b64938 100644
+--- a/src/independent_collector/schedule.py
++++ b/src/independent_collector/schedule.py
+@@ -35,6 +35,24 @@ def mtx_plan(calendar,cfg,now):
+     return [{'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':d,'priority':9,
+              'priority_name':'mtx_after_tmf','target_generation':'hist_v2'} for d in sorted(set(dates),reverse=True)]
+ 
++def mtx_night_jobs(calendar,cfg,requests):
++    """Holiday nights that an MTX trading day came back without. The supplier files them under the date they ended on."""
++    from .closed_nights import holiday_night
++    from .historical_calendar import archive, YEARS
++    from .mtx_review import nights_held
++    held=nights_held(requests);fixed=archive(cfg.get('tmf_historical_calendar_sha256'));jobs=[]
++    lacking={r['day'] for r in requests if r.get('product')=='MTX' and r.get('publication_state')=='COMMITTED'
++             and r['day']+'/day' in (r.get('session_rows') or '') and r['day'] not in held}
++    if not lacking:return jobs
++    for cal in (fixed,calendar):
++        for s in cal.sessions if cal is not None else ():
++            if s['kind']=='night' and s['trading_date'] in lacking and (cal is calendar)==(int(s['trading_date'][:4]) not in YEARS):
++                civil=s['end'][:10];found=holiday_night(cfg,calendar,civil)
++                if found and found[1]['day']==s['trading_date'] and s['trading_date'] not in cal.value.get('quarantined_dates',[]):
++                    jobs.append({'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':civil,'priority':9,
++                                 'priority_name':'mtx_holiday_night','target_generation':'hist_v2'})
++    return sorted(jobs,key=lambda j:j['day'],reverse=True)
++
+ def mtx_older_job(day):
+     return {'product':'MTX','requested_contract':HISTORY_CONTRACTS['MTX'],'day':day,'priority':9,
+             'priority_name':'mtx_before_calendar','target_generation':'hist_v2'}
+diff --git a/src/independent_collector/service.py b/src/independent_collector/service.py
+index 0812f1e..3a58623 100644
+--- a/src/independent_collector/service.py
++++ b/src/independent_collector/service.py
+@@ -459,6 +459,8 @@ class Service:
+                 elif older:
+                     meta['SessionHours']=data_calendar.value
+                     if 'ClosedNight' in data_calendar.value:meta['ClosedNightScope']=data_calendar.value['ClosedNight']
++                elif self.current_product=='MTX' and 'ClosedNight' in data_calendar.value:
++                    meta['ClosedNightScope']=data_calendar.value['ClosedNight']
+                 elif not self.current_minute and day in CLOSED_NIGHTS:
+                     meta['ClosedNightScope']=closed_night(day)
+                 if self.current_minute:
+diff --git a/src/independent_collector/state.py b/src/independent_collector/state.py
+index 9a32e8d..ccd1c67 100644
+--- a/src/independent_collector/state.py
++++ b/src/independent_collector/state.py
+@@ -273,7 +273,9 @@ class State:
+               CASE WHEN p.state='COMMITTED' THEN json_type(p.manifest,'$.ContractVerified') END contract_verified,
+               json_extract(i.record,'$.reason') review_reason,
+               CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.SessionRows') END session_rows,
+-              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.UnassignedRows','$.ReviewReasons') END review_detail
++              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.UnassignedRows','$.ReviewReasons') END review_detail,
++              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_extract(p.manifest,'$.HistoricalCloseBoundaryReview.Reason') END close_reason,
++              CASE WHEN p.state='COMMITTED' AND r.product!='TMF' THEN json_array_length(p.manifest,'$.HistoricalCloseBoundaryReview.BoundaryExceptions') END close_rows
+             {HISTORY_JOINS}
+             LEFT JOIN history_item_reviews i ON i.request_id=r.id
+             LEFT JOIN history_budget_observations b ON b.request_id=r.id

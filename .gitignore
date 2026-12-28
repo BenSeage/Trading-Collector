@@ -221,6 +221,13 @@
 /maintenance/records/older75_20261225_001/*
 !/maintenance/records/older75_20261225_001/README.md
 !/maintenance/records/older75_20261225_001/run_tests.py
+!/maintenance/records/mtxreview_20261228_001/
+/maintenance/records/mtxreview_20261228_001/*
+!/maintenance/records/mtxreview_20261228_001/README.md
+!/maintenance/records/mtxreview_20261228_001/run_tests.py
+!/maintenance/records/mtxreview_20261228_001/make_release.py
+!/maintenance/records/mtxreview_20261228_001/changes.patch
+!/maintenance/records/mtxreview_20261228_001/FILES.json
 !/maintenance/records/switch75_20261225_001/
 /maintenance/records/switch75_20261225_001/*
 !/maintenance/records/switch75_20261225_001/README.md

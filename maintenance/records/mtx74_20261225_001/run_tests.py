@@ -175,7 +175,7 @@ def troubles():
     b=Bench('troubles');item=b.item;tmf=b.tmf()
     tail=trades(b.calendar,'2026-12-24');tail['ts'][-1]=tail['ts'][-1]//(60*10**9)*60*10**9+60*10**9+5*10**6
     row=b.run('MTX','2026-12-24',tail);v=b.view()['mtx_history']
-    check('a trade after the close is kept and marked, nothing stops',row['state']=='VALIDATED' and (v['saved_days'],v['partial_days'])==(1,1) and not item.paused and not b.state.history_review() and b.state.history_item_reviews()==[],v)
+    check('a trade after the close is kept and marked, nothing stops',row['state']=='VALIDATED' and (v['saved_days'],v['partial_days'])==(1,0 if hasattr(schedule,'mtx_night_jobs') else 1) and not item.paused and not b.state.history_review() and b.state.history_item_reviews()==[],v)
     row=b.run('MTX','2026-12-23',{k:[] for k in tail})
     check('an empty answer fails that day only',row['state']=='FAILED' and not item.paused and b.view()['next_candidate_trading_date']=='2026-12-22')
     row=b.run('MTX','2026-12-22',SnapshotFailure('historical_export_failed',{'payload':None,'RawCompleteSDKExport':False,'reasons':['X']}))
@@ -258,9 +258,9 @@ def real_ledger():
             out.execute(sql)
             if name in ('evidence','capture_coverage_index'):continue
             cur=src.execute(f'SELECT * FROM "{name}"');out.executemany(f'INSERT INTO "{name}" VALUES({",".join("?"*len(cur.description))})',cur)
-        # MTX is live since r074. Start from the TMF part, as these checks assume.
-        for t,k in (('history_dispatch','request_id'),('history_budget_observations','request_id'),('publication','id')):out.execute(f"DELETE FROM {t} WHERE {k} IN (SELECT id FROM requests WHERE product!='TMF')")
-        out.execute("DELETE FROM requests WHERE product!='TMF'")
+        # MTX is live since r074. Start from the TMF part as it was on NOW, as these checks assume.
+        for t,k in (('history_dispatch','request_id'),('history_budget_observations','request_id'),('publication','id')):out.execute(f"DELETE FROM {t} WHERE {k} IN (SELECT id FROM requests WHERE product!='TMF' OR day>'2026-12-25')")
+        out.execute("DELETE FROM requests WHERE product!='TMF' OR day>'2026-12-25'");out.execute("DELETE FROM jobs WHERE day>'2026-12-25'")
         for sql in later:out.execute(sql)
         out.commit()
     full=T/'full.sqlite3';shutil.copyfile(base,full)
@@ -276,12 +276,12 @@ def real_ledger():
             db.execute('INSERT INTO history_budget_observations VALUES(?,?,?,NULL,?)',(rid,sample['at'],'publication_commit','{}'))
         db.commit()
     def read(name,path):
-        out=T/f'{name}-{path.name}';shutil.copyfile(path,out)
+        out=T/f'{Path(name).name}-{path.name}';shutil.copyfile(path,out)
         r=subprocess.run([sys.executable,'-I','-B','-X','utf8',str(F/'run_tests.py'),name,'--view',str(out)],capture_output=True,text=True,encoding='utf-8')
         if r.returncode:raise AssertionError((name,path.name,r.stderr[-1500:]))
         return json.loads(r.stdout)
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(2) as pool:old,new,old_full,new_full=pool.map(lambda a:read(*a),(('r073',base),(NAME,base),('r073',full),(NAME,full)))
+    with ThreadPoolExecutor(1) as pool:old,new,old_full,new_full=pool.map(lambda a:read(*a),(('r073',base),(NAME,base),('r073',full),(NAME,full)))
     print(json.dumps([old,new,old_full,new_full]),flush=True)
     same=lambda a,b:all(a[k]==b[k] for k in ('view','coverage','summary'))
     check('this version reads TMF history exactly as r073 does',same(old,new) and new['summary'][0]==new['summary'][1],(old,new))
