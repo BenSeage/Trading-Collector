@@ -263,6 +263,12 @@
 !/maintenance/records/archive68_20261224_001/README.md
 !/maintenance/records/archive68_20261224_001/run_tests.py
 !/maintenance/records/archive68_20261224_001/rehearse.py
+!/maintenance/records/lock77_20261229_001/
+/maintenance/records/lock77_20261229_001/*
+!/maintenance/records/lock77_20261229_001/README.md
+!/maintenance/records/lock77_20261229_001/run_tests.py
+!/maintenance/records/lock77_20261229_001/child.py
+!/maintenance/records/lock77_20261229_001/fix.diff
 !/maintenance/records/stop76_20261228_001/
 /maintenance/records/stop76_20261228_001/*
 !/maintenance/records/stop76_20261228_001/README.md

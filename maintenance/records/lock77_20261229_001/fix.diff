@@ -1,0 +1,73 @@
+diff --git a/maintenance/source/src/independent_collector/service.py b/maintenance/records/lock77_20261229_001/work/src/independent_collector/service.py
+index 512aa60..7fca6e3 100644
+--- a/maintenance/source/src/independent_collector/service.py
++++ b/maintenance/records/lock77_20261229_001/work/src/independent_collector/service.py
+@@ -18,7 +18,7 @@ from .history_schema import SnapshotFailure,TickContentError
+ from .inventory import inventory_jobs
+ from .owner import Owner,CapacityRecheckPending,real_factory,own_session_failure,traffic_valid
+ from .diagnostics import failure,persist,redact
+-from .history_resources import MeasuredIngress, dispatch_resources, HistoryDispatchDeferred
++from .history_resources import MeasuredIngress, dispatch_resources, HistoryDispatchDeferred, STATE_LOCK_SECONDS
+ from .resource_supervision import ResourceSupervisor,runtime_reason
+ from .reliability import ObservationPublisher,bind_writer_observations
+ from .writer_stages import StagedIngress,bind_writer_stages,writer_snapshot
+@@ -161,7 +161,7 @@ def make_capture(cfg,run,permit,calendar=None):
+     class Capture(ResearchSidecar):
+         def status(self):
+             # The inherited status() reads ingress.stats() under the same RLock.
+-            if not self.ingress._state_lock.acquire(timeout=.01):
++            if not self.ingress._state_lock.acquire(timeout=STATE_LOCK_SECONDS):
+                 return {'CaptureRunId':self.ingress.run_id,'FIFOReadError':'fifo_status_lock_timeout'}
+             try:return super().status()
+             finally:self.ingress._state_lock.release()
+diff --git a/maintenance/source/src/independent_collector/history_resources.py b/maintenance/records/lock77_20261229_001/work/src/independent_collector/history_resources.py
+index 9b37cdb..1141d38 100644
+--- a/maintenance/source/src/independent_collector/history_resources.py
++++ b/maintenance/records/lock77_20261229_001/work/src/independent_collector/history_resources.py
+@@ -4,6 +4,11 @@ import time
+ from .capture.ingress import Ingress
+ 
+ 
++# A reader that waits longer than this reports the Writer as unreadable, and the Collector stops.
++# 10 ms stopped a healthy capture on 2026-12-29 18:10:12. The lock never covers disk work.
++STATE_LOCK_SECONDS = 2.0
++
++
+ class MeasuredIngress(Ingress):
+     def __init__(self, *args, **kwargs):
+         super().__init__(*args, **kwargs)
+@@ -39,7 +44,7 @@ class MeasuredIngress(Ingress):
+     def progress_snapshot(self):
+         # Called only on expiry, never with the supervisor lock held. Copy counters
+         # from one FIFO critical section; no Queue methods, disk or health reads.
+-        if not self._state_lock.acquire(timeout=.01):
++        if not self._state_lock.acquire(timeout=STATE_LOCK_SECONDS):
+             raise TimeoutError('fifo_progress_lock')
+         try:
+             return dict(self._counts, CaptureRunId=self.run_id, **self._progress_times())
+diff --git a/maintenance/source/windows/recovery_watchdog.py b/maintenance/records/lock77_20261229_001/work/windows/recovery_watchdog.py
+index cbb9ee4..dd0e807 100644
+--- a/maintenance/source/windows/recovery_watchdog.py
++++ b/maintenance/records/lock77_20261229_001/work/windows/recovery_watchdog.py
+@@ -206,10 +206,20 @@ def writer_closure(live_root,owner,closed,receipt):
+                        for view in (tracking['writer_at_stop'],receipt['writer_final']))):
+             raise Blocked('recovery_pending_age_unqualified')
+         age_ns=observed-oldest
++    elif check['reason']=='fifo_status_lock_timeout':
++        # The counters could not be read, so there is no pending sample to judge.
++        # The complete drain above and the file proof below still have to hold.
++        other=receipt['resource_supervision']['C_work_tracking']
++        if (check['current']!={} or any(other[k]!=tracking[k] for k in ('last_progress_check','stop_latch'))
++                or not 0 < tracking['stop_latch']['monotonic_ns'] <= closed['closed_monotonic_ns']
++                or any(view['available'] is not True or view['capture']!=capture
++                       or view['error'] is not None or view['sqlite_error'] is not None
++                       for view in (tracking['writer_at_stop'],receipt['writer_final']))):
++            raise Blocked('recovery_writer_closure_unqualified')
+     elif check['reason']!='no_commit_progress' or not recheck or recheck['outcome']!='timeout':
+         raise Blocked('recovery_writer_closure_unqualified')
+     pending=check['current']
+-    if (any(type(pending[k]) is not int or pending[k]<0 for k in ('Accepted','CommittedEvents','QueueDepth','WriterInFlight'))
++    if check['reason']!='fifo_status_lock_timeout' and (any(type(pending[k]) is not int or pending[k]<0 for k in ('Accepted','CommittedEvents','QueueDepth','WriterInFlight'))
+             or not 0 <= pending['CommittedEvents'] < pending['Accepted'] <= stats['Accepted']
+             or pending['CommittedEvents']+pending['QueueDepth']+pending['WriterInFlight']!=pending['Accepted']):
+         raise Blocked('recovery_writer_stall_inconsistent')
