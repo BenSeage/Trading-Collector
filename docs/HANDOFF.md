@@ -1,5 +1,13 @@
 # Collector 交接快照
 
+**2026-12-29 08:47，Asia/Taipei。昨夜關機、今早開機與開盤收件均正常。現役仍為 IMDC-001-r074。r076 的 Engine 前提據該專案自述已滿足，待使用者確認安裝時段。** 只做唯讀核對，未啟停、登入或改動。
+- **關機與開機**：「每天 0500 自動關機」05:20:02 執行，結果 0，05:20:47 系統關閉，下次 12/30 05:20。07:04:34 開機，`IMDC Collector Boot` 07:05:49 啟動。Run `IMDC_R074_BOOT_20261228T230551Z_bad3938a`，PID 24568。
+- **收件**：08:46:15 為 RUNNING／CONNECTED，5,173 筆全部寫入，錯誤、漏失、佇列溢位均為 0，TMF、TX、MTX 都持續收到 Tick。
+- **夜盤**：04:41:34 與 04:41:40 各有一筆 Connection 事件，內容未判讀。TMF 04:41:13 至 04:41:56 的區段由請求 `bfdc55045acf4c84ab1a87c08da30cf5` 取得 32 筆。整個夜盤由請求 `b37adcf1d3044aeb9fac4a7ed11a1c18` 取得，VALIDATED，159,382 筆、240,463 口。TX、MTX 該時段未核對。
+- **Engine**：該專案自述（未在此查證）於 08:38 裝好支援 r076 的版本，r074 與 r076 都能讀。限制是只通過隔離測試，斷線收據由 r076 程式改寫而來，沒有用真實的 r076 收據驗證。該專案請求盤中避免中斷收件。
+- **時段**：今日 14:00 至 14:30 可行，須在使用者確認後執行，且本人在場輸入 Windows 密碼。昨日收盤後的歷史下載約 13:57 完成。08:46 唯讀 `check` 的阻擋只有 `final_approval_missing` 與 `market_not_closed_through_window`。`BINDING.json` 重做後相同。
+- **下一個安全動作**：使用者確認時段後建立 `APPROVAL.json`，收盤後再次 `check`，通過才換版。編輯前 HEAD 與上游為 `9327e0a`。
+
 **2026-12-28 14:50，Asia/Taipei。r076 已離線封存，未部署，15:19 取得有條件核准。現役仍為 IMDC-001-r074，Run 未動。** r076 以 r075 為基礎，併入停止後恢復、恢復次數計算及 MTX 待核對三項修正。Source `341f2795b48d655dfcd32bf162e0dd1e80c819ae9f7291fef4aa967dcef0d513`，SOURCE_MANIFEST `5b6251e4179e25e5adebcb09711c26e5097f5f40c921fd773bf294d82aa65543`，槽收據 `77c213edf6e1f535851e9e230e2f5382c06177999aaa3c8870c131726bff26b1`。`slots/CURRENT.json` 為 `r076 / offlineOnly=true`，`maintenance/source` 現為 r076。
 - **測試**：新舊測試全部通過，見 [紀錄](../maintenance/records/stop76_20261228_001/README.md)。[切換工具](../maintenance/records/switch76_20261228_001/README.md) 演練 13 種情境 167 項通過，第一次有 1 種情境失敗，原因推測為程序編號重用，未證實。14:49 對現役唯讀 `check`，阻擋為 `final_approval_missing`，以及距夜盤開盤不足 30 分鐘。
 - **核准**：使用者 2026-12-28 15:19 同意安裝 r076，條件是 Trading Engine 先支援並讀回，且在休市時段執行。範圍為停止並啟動一次、登入一次、更新四項 Windows 工作，並允許之後在斷線或憑證到期時自動重新登入。尚未執行。時段待 Engine 讀回後與使用者確認，最早 12/30 早上（08:15 前完成，07:45 前開機）或當日 14:00 至 14:30。`APPROVAL.json` 屆時才建立。
