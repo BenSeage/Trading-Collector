@@ -1,13 +1,14 @@
 """Isolated checks for a short wait on the queue lock. No SDK, network or live store.
-Usage: run_tests.py work|<slot>. Slots before r077 must show the 2026-12-29 18:10 stop."""
+Usage: run_tests.py work|source|<slot>. Slots before r077 must show the 2026-12-29 18:10 stop."""
 import json,shutil,sqlite3,subprocess,sys,tempfile,threading,time,types
 from contextlib import closing
 from pathlib import Path
 sys.dont_write_bytecode=True
 F=Path(__file__).resolve().parent;MT=F.parents[1];W=MT.parent
 NAME=sys.argv[1] if len(sys.argv)>1 else 'work'
-R=F/'work' if NAME=='work' else MT/'slots'/NAME/'payload/product'
+R=F/'work' if NAME=='work' else MT/'source' if NAME=='source' else MT/'slots'/NAME/'payload/product'
 NEW='STATE_LOCK_SECONDS' in (R/'src/independent_collector/history_resources.py').read_text(encoding='utf-8')
+LOOP="if stats.get('FIFOReadError'):continue" in (R/'src/independent_collector/service.py').read_text(encoding='utf-8')
 DEPS=str(W/'runtime/deps');sys.path[:0]=[str(R/'windows'),str(R/'src'),DEPS]
 from independent_collector.common import load
 import recovery_watchdog as dog
@@ -72,6 +73,18 @@ def continues(ws,meta,p,log):
     (meta/'control.json').write_text(json.dumps({'boot_id':h['boot_id'],'revision':'1','action':'stop','stop_requested':True}))
     check('0.6 s: a normal stop is still clean',wait(lambda:p.poll() is not None,60) and load(meta/'closed.json')['stop_reason']=='operator_stop' and load(meta/'closed.json')['Capture_complete'] is True)
 
+def loop(ws,meta,p,log):
+    """Only the main loop's own read fails, as in a wait that starts between pump() and that read."""
+    name='main loop read: '
+    check(name+'it failed',wait(lambda:'UNREADABLE' in log.read_text(),60),log.read_text()[-1500:])
+    if not LOOP:
+        check(name+'the old loop stops without a reason',wait(lambda:p.poll() is not None,60) and load(meta/'closed.json')['stop_reason'] is None);return
+    before=load(meta/'health.json')['capture'].get('CommittedEvents',0)
+    check(name+'capture goes on',wait(lambda:load(meta/'health.json')['capture']['CommittedEvents']>before+15,30) and p.poll() is None)
+    h=load(meta/'health.json');check(name+'no stop was requested',h['state']=='RUNNING' and h['resource_supervision']['stop_required'] is False,h['state'])
+    (meta/'control.json').write_text(json.dumps({'boot_id':h['boot_id'],'revision':'1','action':'stop','stop_requested':True}))
+    check(name+'a normal stop is still clean',wait(lambda:p.poll() is not None,60) and load(meta/'closed.json')['stop_reason']=='operator_stop' and load(meta/'closed.json')['Capture_complete'] is True)
+
 def reads():
     """The supervisor's own deadline read uses the same limit."""
     from independent_collector.history_resources import MeasuredIngress
@@ -85,7 +98,7 @@ def reads():
     check('deadline read after a short wait',(short[0] is None)==NEW,short)
     check('deadline read is still bounded',long[0]=='TimeoutError:fifo_progress_lock' and long[1]<2.6,long)
 
-LANES={'reads':reads,'short':lambda:run(.6,continues if NEW else stopped('0.6 s')),**({'long':lambda:run(5,stopped('5 s'))} if NEW else {})}
+LANES={'reads':reads,'loop':lambda:run('loop',loop),'short':lambda:run(.6,continues if NEW else stopped('0.6 s')),**({'long':lambda:run(12,stopped('12 s'))} if NEW else {})}
 def main():
     (F/'tmp').mkdir(exist_ok=True)
     if len(sys.argv)>2:

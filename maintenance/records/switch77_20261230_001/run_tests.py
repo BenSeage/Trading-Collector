@@ -99,7 +99,7 @@ def bind(folder, version, approved):
                   ConfigTemplateSHA256=digest({k: v for k, v in cfg.items() if k != 'run_id'}))
     assert policy['Approved'] is approved
     put(path, policy)
-    registry = load(ROOT / 'maintenance/slots/r077a/payload/product/windows/collector-current.json')
+    registry = load(ROOT / 'maintenance/slots/r077b/payload/product/windows/collector-current.json')
     registry = local({k: v.replace(NEW, version) if isinstance(v, str) else v for k, v in registry.items()})
     registry['source_sha256'] = source
     return registry
@@ -107,9 +107,9 @@ def bind(folder, version, approved):
 
 def build():
     shutil.rmtree(FX, ignore_errors=True)
-    old, payload = BASE / 'releases' / OLD, BASE / 'maintenance/slots/r077a/payload'
+    old, payload = BASE / 'releases' / OLD, BASE / 'maintenance/slots/r077b/payload'
     shutil.copytree(ROOT / 'releases' / OLD, old, ignore=shutil.ignore_patterns('artifacts', '__pycache__'))
-    shutil.copytree(ROOT / 'maintenance/slots/r077a/payload', payload)
+    shutil.copytree(ROOT / 'maintenance/slots/r077b/payload', payload)
     registry = bind(old, OLD, True)
     put(payload / 'product/windows/collector-current.json', bind(payload / 'product', NEW, False))
     central = BASE / 'tools/collector-operations'
@@ -121,7 +121,7 @@ def build():
     tray = BASE / 'tools/collector-tray'
     tray.mkdir()
     shutil.copyfile(ROOT / 'tools/collector-tray/CollectorTray.exe', tray / 'CollectorTray.exe')
-    put(BASE / 'maintenance/slots/r077a/receipt.json', {'files': {
+    put(BASE / 'maintenance/slots/r077b/receipt.json', {'files': {
         p.relative_to(payload).as_posix(): sha(p) for p in sorted(payload.rglob('*')) if p.is_file()}})
     (BASE / 'private').mkdir()
     (BASE / 'private/independent-collector.env').write_text('fixture only\n')
@@ -196,8 +196,8 @@ class Case:
             (self.store / (t['name'] + '.xml')).write_bytes(b'\xff\xfe' + xml.encode('utf-16-le'))
         binding['workspace'] = str(WS)
         binding['from'].update(source_sha256=load(self.pointer)['source_sha256'], registry_sha256=sha(self.pointer))
-        binding['to'].update(source_sha256=load(WS / 'maintenance/slots/r077a/payload/product/SOURCE_MANIFEST.json')['source_sha256'],
-                             receipt_sha256=sha(WS / 'maintenance/slots/r077a/receipt.json'))
+        binding['to'].update(source_sha256=load(WS / 'maintenance/slots/r077b/payload/product/SOURCE_MANIFEST.json')['source_sha256'],
+                             receipt_sha256=sha(WS / 'maintenance/slots/r077b/receipt.json'))
         put(CASE / 'BINDING.json', binding)
         self.approve()
         done = subprocess.run([PY, '-X', 'utf8', str(self.central / 'collector_operations.py'), 'start'], cwd=WS,
@@ -369,7 +369,7 @@ def live_state():
             'releases': sorted(p.name for p in (ROOT / 'releases').iterdir()), 'owner': sha(meta / 'owner.json'),
             'intent': sha(meta / 'collector_recovery/intent.json'), 'hold': (meta / 'collector_recovery/maintenance.json').exists(),
             'starts': len(list((meta / 'manual_background').iterdir())), 'control': sha(meta / 'control.json'),
-            'slot': sha(ROOT / 'maintenance/slots/r077a/receipt.json')}
+            'slot': sha(ROOT / 'maintenance/slots/r077b/receipt.json')}
 
 
 def normal_and_rollback():
@@ -377,7 +377,7 @@ def normal_and_rollback():
     old_registry, first = c.pointer.read_bytes(), c.owner()
     c.passes('check')
     c.ok('shared files start as r074', c.shared(OLD) and sha(c.central / 'recovery_watchdog.py') != sha(
-        WS / 'maintenance/slots/r077a/payload/product/windows/recovery_watchdog.py'))
+        WS / 'maintenance/slots/r077b/payload/product/windows/recovery_watchdog.py'))
     job = c.through_install()
     c.ok('shared files are r077', c.shared(NEW))
     c.ok('one stop order', c.orders() == 1)
@@ -487,7 +487,7 @@ print('ok')
 def capture_after_rollback():
     c = Case('r074_reads_r077_capture')
     path = CASE / 'capture.sqlite3'
-    database = python(WS / 'maintenance/slots/r077a/payload/product', NEW_WRITES_CAPTURE, path)
+    database = python(WS / 'maintenance/slots/r077b/payload/product', NEW_WRITES_CAPTURE, path)
     c.ok('r077 wrote a capture', len(database) == 36, database)
     done = python(WS / 'releases' / OLD, OLD_READS_CAPTURE, path, database)
     c.ok('r074 archive check and gap scan accept it', done == 'ok', done)
@@ -561,20 +561,20 @@ def blocked_before_stop():
     put(hold, {})
     c.refused('stop', 'maintenance_hold_present')
     hold.unlink()
-    for path, reason in ((WS / 'maintenance/slots/r077a/payload/product/collector.py', 'slot_payload_changed'),
+    for path, reason in ((WS / 'maintenance/slots/r077b/payload/product/collector.py', 'slot_payload_changed'),
                          (c.central / 'auto_start.ps1', 'central_files_differ_from_target'), (c.pointer, 'registry_changed'),
                          (WS / 'releases' / OLD / 'src/independent_collector/capture/storage.py', 'backend_differs_from_installed')):
         raw = path.read_bytes()
         path.write_bytes(raw + b' ')
         c.refused('stop', reason)
         path.write_bytes(raw)
-    path = WS / 'maintenance/slots/r077a/payload/product/operations/LONG_TERM_CONFIG.TEMPLATE.json'
+    path = WS / 'maintenance/slots/r077b/payload/product/operations/LONG_TERM_CONFIG.TEMPLATE.json'
     raw = path.read_bytes()
     put(path, {**load(path), 'live_channels': ['Tick', 'BidAsk']})
     c.refused('stop', 'channels_not_trades_only')
     path.write_bytes(raw)
     # A reviewed list may grow. Any other retention rule may not, even with matching receipts and approval.
-    slot, kept = WS / 'maintenance/slots/r077a', {}
+    slot, kept = WS / 'maintenance/slots/r077b', {}
     for path in (slot / 'payload/product/RETENTION_POLICY.json', slot / 'receipt.json', CASE / 'BINDING.json'):
         kept[path] = path.read_bytes()
     policy, receipt, binding = kept

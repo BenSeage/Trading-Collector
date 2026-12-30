@@ -25,7 +25,7 @@ raw = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Execu
                       '-EncodedCommand', base64.b64encode(script.encode('utf-16-le')).decode()],
                      capture_output=True, check=True).stdout.decode('utf-8-sig')
 registry = load(ROOT / 'tools/collector-operations/collector-current.json')
-target = load(ROOT / 'maintenance/slots/r077a/payload/product/windows/collector-current.json')
+target = load(ROOT / 'maintenance/slots/r077b/payload/product/windows/collector-current.json')
 tasks = []
 for t in json.loads(raw):
     assert t['path'] == registry['python_executable']
@@ -37,8 +37,8 @@ value = {
     'from': {'version': registry['version'], 'source_sha256': registry['source_sha256'],
              'registry_sha256': sha(ROOT / 'tools/collector-operations/collector-current.json')},
     'to': {'version': target['version'], 'source_sha256': target['source_sha256'],
-           'receipt_sha256': sha(ROOT / 'maintenance/slots/r077a/receipt.json'),
-           'retention_sha256': sha(ROOT / 'maintenance/slots/r077a/payload/product/RETENTION_POLICY.json')},
+           'receipt_sha256': sha(ROOT / 'maintenance/slots/r077b/receipt.json'),
+           'retention_sha256': sha(ROOT / 'maintenance/slots/r077b/payload/product/RETENTION_POLICY.json')},
     'tasks': tasks,
 }
 (HERE / 'BINDING.json').write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')

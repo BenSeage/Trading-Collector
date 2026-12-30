@@ -93,7 +93,7 @@ class Switch:
         self.pointer = self.central / 'collector-current.json'
         self.old = self.root / 'releases' / self.bound['from']['version']
         self.new = self.root / 'releases' / self.bound['to']['version']
-        self.slot = self.root / 'maintenance/slots/r077a'
+        self.slot = self.root / 'maintenance/slots/r077b'
         self.product = self.slot / 'payload/product'
         self.run = self.home / 'run'
         self.run.mkdir(exist_ok=True)

@@ -1,6 +1,6 @@
 # r077：開機工作等待操作鎖，四項 Windows 工作改用固定入口
 
-2026-12-30，Asia/Taipei。已寫入 `maintenance/source`，未安裝。
+2026-12-30，Asia/Taipei。已封存於槽 `r077b`，未安裝。
 
 ## 開機未啟動
 
