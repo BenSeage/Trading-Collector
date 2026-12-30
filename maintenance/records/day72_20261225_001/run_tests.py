@@ -14,6 +14,10 @@ check=g.check;g.service.datetime=g.Clock;g.runtime.contract_info=lambda api,code
 DAY,NEXT='2026-12-29','2026-12-30'
 NIGHT=g.tape('2026-12-28T15:00:00',60)
 NOW=aware('2026-12-29T14:10:00+08:00')
+# Captured events carry the wall clock. Keep it before the opening, or a lost connection falls after the session.
+import time
+BEGAN=time.time_ns();OPENING=int(aware('2026-12-28T14:40:00+08:00').timestamp())*10**9;REAL=time.time_ns
+time.time_ns=lambda:REAL()-BEGAN+OPENING
 from independent_collector import history_budget
 # The live ledger has earlier whole-day answers to size the next one. This empty ledger needs one stand-in.
 from datetime import datetime

@@ -89,7 +89,7 @@ def coordinate(op, folder, poweroff):
     audit = dict(attempt=attempt, at=stamp(), source=op.registry['source_sha256'])
     stage='operation_lock'
     try:
-        with operation_lock(workspace/'tools/collector-operations/operation.lock'):
+        with operation_lock(workspace/'tools/collector-operations/operation.lock', wait=60):
             stage='drain'
             drain(op, audit)
             stage='singleton'

@@ -18,7 +18,7 @@ from .history_schema import SnapshotFailure,TickContentError
 from .inventory import inventory_jobs
 from .owner import Owner,CapacityRecheckPending,real_factory,own_session_failure,traffic_valid
 from .diagnostics import failure,persist,redact
-from .history_resources import MeasuredIngress, dispatch_resources, HistoryDispatchDeferred
+from .history_resources import MeasuredIngress, dispatch_resources, HistoryDispatchDeferred, STATE_LOCK_SECONDS
 from .resource_supervision import ResourceSupervisor,runtime_reason
 from .reliability import ObservationPublisher,bind_writer_observations
 from .writer_stages import StagedIngress,bind_writer_stages,writer_snapshot
@@ -161,7 +161,7 @@ def make_capture(cfg,run,permit,calendar=None):
     class Capture(ResearchSidecar):
         def status(self):
             # The inherited status() reads ingress.stats() under the same RLock.
-            if not self.ingress._state_lock.acquire(timeout=.01):
+            if not self.ingress._state_lock.acquire(timeout=STATE_LOCK_SECONDS):
                 return {'CaptureRunId':self.ingress.run_id,'FIFOReadError':'fifo_status_lock_timeout'}
             try:return super().status()
             finally:self.ingress._state_lock.release()
@@ -799,7 +799,11 @@ def run(cfg,authorization):
                     except BaseException as error:
                         owner.record_failure(error,'shutdown_host_wait');flush_failures(owner,state,cfg['metadata_root'])
                         state.lease_state(cfg['run_id'],'STOP_BLOCKED');atomic(meta/'stop-blocked.json',{'boot_id':boot,'reason':type(error).__name__,'no_replacement_login':True,'no_force_kill':True,'explicit_stop_required_to_retry':True});stop_blocked=True
-                stats=capture.status();healthy=live_healthy(stats,owner)
+                stats=capture.status()
+                # An unreadable status says nothing about the Writer or the disk. pump() reads it again and
+                # stops with a recorded reason, which the watchdog can judge. Here it would stop without one.
+                if stats.get('FIFOReadError'):continue
+                healthy=live_healthy(stats,owner)
                 if time.monotonic()-last_archive_paths>=5:
                     last_archive_paths=time.monotonic()
                     paths=observe('archive_inventory_paths',lambda:state.db.execute("SELECT db_path,status FROM archives WHERE status IN ('PENDING','PROCESSING','FAILED','VALIDATED') LIMIT 4097").fetchall())

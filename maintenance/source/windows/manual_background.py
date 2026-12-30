@@ -197,7 +197,7 @@ def run_task(registry, request_id, *, entrypoint=runpy.run_path):
     try:
         if session_id(os.getpid()) != 0:
             raise Blocked('手動背景工作只能在非互動式 Windows 會期執行。')
-        with operation_lock(Path(registry['workspace']) / 'tools/collector-operations/operation.lock'):
+        with operation_lock(Path(registry['workspace']) / 'tools/collector-operations/operation.lock', wait=20):
             op = Operations(registry)
             submitted = load(folder / 'REQUEST.json', 8192)
             age = utc() - moment(submitted['requested_at'])

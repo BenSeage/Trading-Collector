@@ -18,13 +18,11 @@ function Fail-Operation([string]$Message) {
 }
 
 function Get-CollectorExec($Registry, [string]$RegistryPath, [bool]$Boot) {
-    $name=if($Boot){'boot_collector.py'}else{'manual_background.py'}
-    $entry=Join-Path $Registry.collector_root ('windows\'+$name)
+    $entry=Join-Path $PSScriptRoot 'task_entry.py'
     if(-not (Test-Path -LiteralPath $entry -PathType Leaf)){
         Fail-Operation '正式啟動程式不存在。請先完成核准版本的安裝。'
     }
-    $arguments='-X utf8 "'+$entry+'" --registry "'+$RegistryPath+'"'
-    if(-not $Boot){$arguments+=' --request-id "$(Arg0)"'}
+    $arguments='-B -X utf8 "'+$entry+'" '+$(if($Boot){'boot'}else{'start --request-id "$(Arg0)"'})
     return [pscustomobject]@{Path=$Registry.python_executable;Arguments=$arguments;Directory=$Registry.workspace}
 }
 
@@ -183,8 +181,7 @@ try {
     $manual=New-CollectorDefinition $scheduler $manualExec $account $false
     $recovery=$null
     if($policy.AutomaticRecovery.Approved -eq $true -and $policy.AutomaticRecovery.SourceSHA256 -eq $registry.source_sha256){
-        $entry=Join-Path $registry.collector_root 'windows\recovery_watchdog.py'
-        $recoveryExec=[pscustomobject]@{Path=$registry.python_executable;Arguments=('-B -X utf8 "'+$entry+'" --registry "'+$registryPath+'"');Directory=$registry.workspace}
+        $recoveryExec=[pscustomobject]@{Path=$registry.python_executable;Arguments=('-B -X utf8 "'+(Join-Path $PSScriptRoot 'task_entry.py')+'" recovery');Directory=$registry.workspace}
         $recovery=New-CollectorDefinition $scheduler $recoveryExec $account $false $true
     }
     $passwordPointer=[IntPtr]::Zero

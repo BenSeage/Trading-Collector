@@ -6,7 +6,7 @@ sys.dont_write_bytecode=True
 HERE=Path(__file__).resolve().parent
 
 def main():
-    from collector_operations import Operations,load,operation_lock,save_new,process_info
+    from collector_operations import Blocked,Operations,load,operation_lock,save_new,process_info
     p=argparse.ArgumentParser();p.add_argument('--registry',type=Path,default=HERE/'collector-current.json');p.add_argument('--check-only',action='store_true');args=p.parse_args()
     reg=load(args.registry);root=Path(reg['collector_root']);sys.path[:0]=[str(root/'src'),reg['workspace']]
     from independent_collector.boot_start import policy,prepare,current_boot
@@ -15,7 +15,7 @@ def main():
     log=Path(reg['workspace'])/'tools/collector-operations/logs/boot-start';log.mkdir(parents=True,exist_ok=True)
     record=log/(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'-'+__import__('uuid').uuid4().hex[:8]+'.json')
     try:
-        with operation_lock(Path(reg['workspace'])/'tools/collector-operations/operation.lock'):
+        with operation_lock(Path(reg['workspace'])/'tools/collector-operations/operation.lock',wait=120):
             op=Operations(reg);policy(op.template,reg['source_sha256'])
             from independent_collector.operation_policy import policy as purpose_policy
             from independent_collector.common import file_sha,digest
@@ -44,6 +44,6 @@ def main():
         atomic(record.with_suffix('.exit.json'),{'at':stamp(),'state':'COLLECTOR_ENTRY_EXITED_CHECK_ORIGINAL_RECEIPTS','exit_code':code,'pid':os.getpid(),'automatic_retry':False});return code
     except Exception as e:
         # Do not export SDK exception text/locals; original Collector diagnostics handle redaction.
-        atomic(record.with_suffix('.failure.json'),{'at':stamp(),'state':'BLOCKED_OR_EXITED','type':type(e).__name__,'reason':str(e) if type(e) is RuntimeError and str(e).replace('_','').isalnum() else 'see_original_collector_diagnostics','automatic_retry':False})
+        atomic(record.with_suffix('.failure.json'),{'at':stamp(),'state':'BLOCKED_OR_EXITED','type':type(e).__name__,'reason':str(e)[:200] if type(e) is Blocked else str(e) if type(e) is RuntimeError and str(e).replace('_','').isalnum() else 'see_original_collector_diagnostics','automatic_retry':False})
         return 2
 if __name__=='__main__':raise SystemExit(main())

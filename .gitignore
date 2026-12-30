@@ -408,3 +408,17 @@ backups/
 .codex/
 *.swp
 *~
+!/maintenance/records/entry77_20261230_001/
+/maintenance/records/entry77_20261230_001/*
+!/maintenance/records/entry77_20261230_001/README.md
+!/maintenance/records/entry77_20261230_001/run_tests.py
+!/maintenance/records/switch77_20261230_001/
+/maintenance/records/switch77_20261230_001/*
+!/maintenance/records/switch77_20261230_001/README.md
+!/maintenance/records/switch77_20261230_001/switch77.py
+!/maintenance/records/switch77_20261230_001/tasks.ps1
+!/maintenance/records/switch77_20261230_001/bind_tasks.ps1
+!/maintenance/records/switch77_20261230_001/make_binding.py
+!/maintenance/records/switch77_20261230_001/run_tests.py
+!/maintenance/records/switch77_20261230_001/stub_owner.py
+!/maintenance/records/switch77_20261230_001/test_tasks.ps1

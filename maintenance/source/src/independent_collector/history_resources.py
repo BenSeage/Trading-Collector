@@ -4,6 +4,11 @@ import time
 from .capture.ingress import Ingress
 
 
+# A reader that waits longer than this reports the Writer as unreadable, and the Collector stops.
+# 10 ms stopped a healthy capture on 2026-12-29 18:10:12. The lock never covers disk work.
+STATE_LOCK_SECONDS = 2.0
+
+
 class MeasuredIngress(Ingress):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -39,7 +44,7 @@ class MeasuredIngress(Ingress):
     def progress_snapshot(self):
         # Called only on expiry, never with the supervisor lock held. Copy counters
         # from one FIFO critical section; no Queue methods, disk or health reads.
-        if not self._state_lock.acquire(timeout=.01):
+        if not self._state_lock.acquire(timeout=STATE_LOCK_SECONDS):
             raise TimeoutError('fifo_progress_lock')
         try:
             return dict(self._counts, CaptureRunId=self.run_id, **self._progress_times())

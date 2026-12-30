@@ -116,17 +116,23 @@ def save_new(path, value):
 
 
 @contextmanager
-def operation_lock(path=None):
+def operation_lock(path=None, *, wait=0):
+    """Recovery takes this lock for a moment every minute, so a task that runs once has to wait for it."""
     import msvcrt
     with (Path(path) if path else HERE / 'operation.lock').open('a+b') as stream:
         if stream.tell() == 0:
             stream.write(b'0')
             stream.flush()
-        stream.seek(0)
-        try:
-            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            raise Blocked('另一個收集器操作正在處理中；請勿連續重複啟動。') from None
+        deadline = time.monotonic() + wait
+        while True:
+            stream.seek(0)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise Blocked('另一個收集器操作正在處理中；請勿連續重複啟動。') from None
+            time.sleep(.25)
         try:
             yield
         finally:
@@ -261,21 +267,17 @@ class Operations:
             if not receipt or receipt.get('task_tracks_same_PID') is not True or not requested.is_file():
                 raise Blocked('缺少可核對的背景啟動收據，請勿重送。')
             start = load(requested)
-            launch = {'approved_manual_background': ('Start', 'manual_background.py'),
-                      'approved_windows_boot': ('Boot', 'boot_collector.py'),
-                      'approved_watchdog': ('Recovery', 'recovery_watchdog.py')}.get(start.get('launcher'))
-            if not launch or any(start.get(k) != receipt.get(k) for k in ('run_id', 'pid', 'request_id')):
+            task = {'approved_manual_background': 'Start', 'approved_windows_boot': 'Boot',
+                    'approved_watchdog': 'Recovery'}.get(start.get('launcher'))
+            if not task or any(start.get(k) != receipt.get(k) for k in ('run_id', 'pid', 'request_id')):
                 raise Blocked('背景啟動要求與收據不符。')
-            task, entry = launch
             if task != 'Boot' and (not receipt.get('request_id') or receipt.get('windows_session') != 0):
                 raise Blocked('啟動收據缺少背景要求或會期不符。')
             actual = scheduled_process(owner['pid'], task)
-            registry = Path(self.registry['workspace']) / 'tools/collector-operations/collector-current.json'
-            arguments = f'-X utf8 "{self.root / "windows" / entry}" --registry "{registry}"'
+            entry = Path(self.registry['workspace']) / 'tools/collector-operations/task_entry.py'
+            arguments = f'-B -X utf8 "{entry}" {task.lower()}'
             if task == 'Start':
                 arguments += ' --request-id "$(Arg0)"'
-            if task == 'Recovery':
-                arguments = '-B ' + arguments
             # CIM may withhold ExecutablePath. Both the running action and its
             # registered executable must still name the approved full path.
             if (actual['pid'] != owner['pid'] or actual['engine'] != owner['pid'] or actual['session'] != 0

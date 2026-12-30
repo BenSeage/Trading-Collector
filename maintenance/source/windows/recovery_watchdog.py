@@ -206,10 +206,20 @@ def writer_closure(live_root,owner,closed,receipt):
                        for view in (tracking['writer_at_stop'],receipt['writer_final']))):
             raise Blocked('recovery_pending_age_unqualified')
         age_ns=observed-oldest
+    elif check['reason']=='fifo_status_lock_timeout':
+        # The counters could not be read, so there is no pending sample to judge.
+        # The complete drain above and the file proof below still have to hold.
+        other=receipt['resource_supervision']['C_work_tracking']
+        if (check['current']!={} or any(other[k]!=tracking[k] for k in ('last_progress_check','stop_latch'))
+                or not 0 < tracking['stop_latch']['monotonic_ns'] <= closed['closed_monotonic_ns']
+                or any(view['available'] is not True or view['capture']!=capture
+                       or view['error'] is not None or view['sqlite_error'] is not None
+                       for view in (tracking['writer_at_stop'],receipt['writer_final']))):
+            raise Blocked('recovery_writer_closure_unqualified')
     elif check['reason']!='no_commit_progress' or not recheck or recheck['outcome']!='timeout':
         raise Blocked('recovery_writer_closure_unqualified')
     pending=check['current']
-    if (any(type(pending[k]) is not int or pending[k]<0 for k in ('Accepted','CommittedEvents','QueueDepth','WriterInFlight'))
+    if check['reason']!='fifo_status_lock_timeout' and (any(type(pending[k]) is not int or pending[k]<0 for k in ('Accepted','CommittedEvents','QueueDepth','WriterInFlight'))
             or not 0 <= pending['CommittedEvents'] < pending['Accepted'] <= stats['Accepted']
             or pending['CommittedEvents']+pending['QueueDepth']+pending['WriterInFlight']!=pending['Accepted']):
         raise Blocked('recovery_writer_stall_inconsistent')
