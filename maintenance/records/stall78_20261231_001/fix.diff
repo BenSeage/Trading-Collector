@@ -1,0 +1,55 @@
+diff --git a/maintenance/source/src/independent_collector/__init__.py b/maintenance/source/src/independent_collector/__init__.py
+index 38eef31..b7c79bf 100644
+--- a/maintenance/source/src/independent_collector/__init__.py
++++ b/maintenance/source/src/independent_collector/__init__.py
+@@ -1,2 +1,2 @@
+ """Independent research collector. Importing this package never imports a SDK."""
+-VERSION='IMDC-001-r077'
++VERSION='IMDC-001-r078'
+diff --git a/maintenance/source/src/independent_collector/resource_supervision.py b/maintenance/source/src/independent_collector/resource_supervision.py
+index 17c2fd7..a5fce91 100644
+--- a/maintenance/source/src/independent_collector/resource_supervision.py
++++ b/maintenance/source/src/independent_collector/resource_supervision.py
+@@ -5,15 +5,16 @@ import errno,math,os,re,shutil,stat,threading,time,traceback
+ from .reliability import active_sqlite_bytes
+ from .writer_stages import writer_snapshot
+ 
+-RECHECK_SECONDS=4.0
+-MAX_STALL_SECONDS=15.0
++# A slow disk can hold one commit for well over 15 seconds. Reception does not
++# depend on it, so wait while the queue is less than half full.
++MAX_STALL_SECONDS=60.0
+ RECHECK_PERIOD=.2
+-MAX_RECHECKS=20
+-CATCH_UP_SECONDS=6.0
+-MAX_PENDING_NS=16_000_000_000
+-# Only for a known, still committing batch. One live scan period at most;
++MAX_RECHECKS=int(MAX_STALL_SECONDS/RECHECK_PERIOD)
++CATCH_UP_SECONDS=MAX_STALL_SECONDS # another slow commit may follow the first
++MAX_PENDING_NS=61_000_000_000
++# Only for a known, still committing batch;
+ # never carry the previous safe pair past the original pending-age ceiling.
+-CAPACITY_RECHECK_SECONDS=5.0
++CAPACITY_RECHECK_SECONDS=MAX_STALL_SECONDS
+ CAPACITY_MAX_AGE=MAX_PENDING_NS/1e9
+ 
+ GiB=1073741824
+@@ -554,7 +555,7 @@ class ResourceSupervisor:
+                     if reason=='no_commit_progress':
+                         self.health_anchor=None
+                         self.recheck=dict(outcome='pending',started_at=now,checks=0,next_check=now+RECHECK_PERIOD,
+-                            deadline=min(now+RECHECK_SECONDS,since+MAX_STALL_SECONDS,
++                            deadline=min(since+MAX_STALL_SECONDS,
+                                 now+(MAX_PENDING_NS-(stats['FIFOObservedPerfNs']-stats['OldestPendingPerfNs']))/1e9),
+                             original_through=stats['Accepted'],baseline=baseline,
+                             observed_ns=stats['FIFOObservedPerfNs'],
+@@ -592,7 +593,8 @@ class ResourceSupervisor:
+                                 self.recheck.update(catch_up_through=stats['Accepted'],initial_deadline=prior['deadline'],
+                                     catch_up_at=now,deadline=now+CATCH_UP_SECONDS)
+                                 self.revision+=1
+-            if self._reviewing() and (now>=self.recheck['deadline'] or self.recheck['checks']>=(
++            if self._reviewing() and (now>=self.recheck['deadline'] or self.recheck.get('current',{}).get('QueueDepth',0)>=self.queue_limit//2
++                    or self.recheck['checks']>=(
+                     MAX_RECHECKS+int(CATCH_UP_SECONDS/RECHECK_PERIOD) if 'catch_up_through' in self.recheck else MAX_RECHECKS)):
+                 self.recheck=dict(self.recheck,outcome='timeout',finished_at=now)
+                 self._latch('writer_commit_progress_unavailable')
