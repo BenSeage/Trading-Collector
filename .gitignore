@@ -418,6 +418,13 @@ backups/
 /maintenance/records/entry77_20261230_001/*
 !/maintenance/records/entry77_20261230_001/README.md
 !/maintenance/records/entry77_20261230_001/run_tests.py
+!/maintenance/records/switch78_20261231_001/
+/maintenance/records/switch78_20261231_001/*
+!/maintenance/records/switch78_20261231_001/README.md
+!/maintenance/records/switch78_20261231_001/switch78.py
+!/maintenance/records/switch78_20261231_001/make_binding.py
+!/maintenance/records/switch78_20261231_001/run_tests.py
+!/maintenance/records/switch78_20261231_001/stub_owner.py
 !/maintenance/records/switch77_20261230_001/
 /maintenance/records/switch77_20261230_001/*
 !/maintenance/records/switch77_20261230_001/README.md
