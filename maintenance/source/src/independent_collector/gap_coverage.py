@@ -19,6 +19,7 @@ from .night_proof import HISTORY_ONLY, live_reference
 POLICY = 'IMDC_CAPTURE_COVERAGE_v1'
 CLOCK_TICK = 10**9
 BLOCK_FLAGS = {'collector_sequence_gap','exchange_timestamp_out_of_order','wall_clock_step_detected','normalization_failed_raw_only'}
+CLOCK_FLAG = 'wall_clock_step_detected'
 PAGE = 32
 MIN_PAGE = 8
 # Review scope is exchange-time history only. Keep all raw quality flags.
@@ -150,9 +151,9 @@ def accepted_trade(event, scope):
     return (ts,int(p),v,k,total,event['LocalEventSequence'],event['ReceivedAtUtc'])
 
 
-def capture_partition(db, scope, anchor, deadline, stitch, budget, *, check_writer=None):
+def capture_partition(db, scope, anchor, deadline, stitch, budget, *, check_writer=None, progress=None):
     key=(scope['day'],scope['contract'],scope['channel'])
-    after=0; trades=[];warn=False
+    after=0; trades=[];warn=clock=False
     first=last=None
     for label,order in (() if stitch else (('first','ASC'),('last','DESC'))):
         hits=read_query(db,f'SELECT {ROWS} {PARTITION} ORDER BY id {order} LIMIT 16',(*key,0,anchor['rowid']))
@@ -165,9 +166,15 @@ def capture_partition(db, scope, anchor, deadline, stitch, budget, *, check_writ
             else:last=ref
     if scope['channel']=='Tick' and stitch:
         seen=0
+        # Captured rows are append-only, so a later scan of the same database continues after the last row it read.
+        mark=None if progress is None else (anchor['database'],digest(scope))
+        kept=progress.get(mark) if mark else None
+        if kept and read_query(db,'SELECT event_hash FROM events WHERE id=?',(kept['after'],))==[(kept['tip'],)]:
+            after,seen,trades,warn,clock,first,tail=(kept[k] for k in ('after','seen','trades','warn','clock','first','tail'))
         proof=DAY_REVIEW
         reviewed=(scope==proof['scope'] and anchor['run']==proof['run'] and anchor['database']==proof['database'])
         if reviewed:
+            mark=None  # Its exact replay hashes every row.
             seq=proof['sequence']
             if anchor['sequence']<seq or read_query(db,'SELECT run_id,seq,event_hash FROM events WHERE id=?',(seq,))!=[(proof['run'],seq,proof['tip'])]:
                 raise ValueError('clock_review_tip_unavailable')
@@ -191,6 +198,7 @@ def capture_partition(db, scope, anchor, deadline, stitch, budget, *, check_writ
             if not batch:break
             budget[0]-=len(batch)
             if budget[0]<0:raise ValueError('capture_tick_limit')
+            found=[]
             for row in batch:
                 event=unpack(row,anchor['run'])
                 # A partition can contain both Friday night and Monday day.
@@ -200,7 +208,7 @@ def capture_partition(db, scope, anchor, deadline, stitch, budget, *, check_writ
                 if seen>MAX_TICKS:raise ValueError('capture_tick_limit')
                 tick=accepted_trade(event,scope)
                 if tick:
-                    if not trades:
+                    if not trades and not found:
                         first={'exchange_at':row[3],'received_at':row[4],'sequence':row[2],'event_sha':row[-1]}
                     tail=row
                     blocked=BLOCK_FLAGS.intersection(event['DataQualityFlags'])
@@ -211,16 +219,21 @@ def capture_partition(db, scope, anchor, deadline, stitch, budget, *, check_writ
                         if proof['clock'] in blocked:
                             marked+=1
                             blocked.remove(proof['clock'])
-                    if blocked:warn=True
-                    trades.append(tick)
+                    if blocked-{CLOCK_FLAG}:warn=True
+                    if CLOCK_FLAG in blocked:clock=True
+                    found.append(tick)
+            trades.extend(found)
             after=batch[-1][0]
+            if mark:progress[mark]=dict(after=after,tip=batch[-1][-1],seen=seen,trades=trades,warn=warn,clock=clock,
+                                        first=first,tail=tail if trades else None)
             time.sleep(.001)
         if reviewed and (original.hexdigest()!=proof['tick_sha256'] or len(trades)!=proof['tick_count'] or marked!=proof['clock_count']):
             raise ValueError('clock_review_partition_mismatch')
         if trades:last={'exchange_at':tail[3],'received_at':tail[4],'sequence':tail[2],'event_sha':tail[-1]}
     if not first or not last:return None
     closing=closing_rows(db,scope,anchor,tail[0]) if trades and (scope['product'],scope['session'])==('TMF','night') else []
-    return {'first':first,'last':last,'trades':trades,'warn':warn,'anchor':anchor,'closing':closing}
+    return {'first':first,'last':last,'trades':trades,'warn':warn or clock,'clock_only':clock and not warn,
+            'anchor':anchor,'closing':closing}
 
 
 def closing_rows(db,scope,anchor,after):
@@ -395,7 +408,7 @@ def requests_for(row, priority):
     return result
 
 
-def observe(cfg, calendar, now, active_path, recent, contracts, history, published, *, check_writer=None):
+def observe(cfg, calendar, now, active_path, recent, contracts, history, published, *, check_writer=None, progress=None):
     """Return a bounded metadata index. Only the Service publishes the result."""
     started=time.monotonic();deadline=started+55
     sessions=session_scope(calendar,now)
@@ -481,7 +494,8 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                 for name,target in names:
                     try:
                         if check_writer:check_writer()
-                        subset=capture_partition(db,target,anchor,deadline,name[4]=='Tick',budget,check_writer=check_writer)
+                        subset=capture_partition(db,target,anchor,deadline,name[4]=='Tick',budget,check_writer=check_writer,
+                                                 progress=progress if name[1]=='TMF' else None)
                         if subset:sources[name].append(subset)
                         if name[4]=='Tick':heard[name[0],anchor['run']].add(name[1])
                     except (sqlite3.Error,OSError,ValueError,KeyError,TimeoutError) as error:
@@ -510,6 +524,10 @@ def observe(cfg, calendar, now, active_path, recent, contracts, history, publish
                 if index>0:continue
                 target=cue(session,info['Product'],code,info['ContractMonth'],kind)
                 if target:rows.setdefault((index,target['product'],code,target['month'],kind),target)
+    if progress is not None:
+        # Keep only what the next scan can use.
+        current={digest(scope) for scope in rows.values()}
+        for mark in [m for m in progress if m[1] not in current]:del progress[mark]
     unheard={}
     complete=fully_read(sessions,[capture_path(p).parent.name for p in dict.fromkeys(choices)],examined,unread)
     for index in complete:

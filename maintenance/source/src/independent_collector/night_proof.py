@@ -114,6 +114,9 @@ def live_reference(scope, sources, breaks):
     Every live trade carries the running session total, so a whole-night answer must
     reproduce each captured stretch row by row and place it at the same total."""
     start, end = _bounds(scope)
+    if any(s.get('clock_only') for s in sources):
+        if _complete_without_clock([s for s in sources if not s['warn'] or s.get('clock_only')], end):
+            sources = [dict(s, warn=False) if s.get('clock_only') else s for s in sources]
     spans, final = [], None
     for source in sources:
         rows = [*source['trades'], *source.get('closing', ())]
@@ -143,6 +146,19 @@ def live_reference(scope, sources, breaks):
     spans.sort(key=lambda v: (v['before'], v['total'], v['run']))
     # Without the close, the last total is only a lower bound of the night.
     return dict(basis=LIVE if observed else LIVE_ROWS, volume=last[4], close_observed=observed, spans=spans)
+
+
+def _complete_without_clock(sources, end):
+    """A wrong local clock only spoils receipt times. Exchange times and running totals may still prove the whole night:
+    every lot from the first to a closing trade stamped after the session, in exchange order, without a hole."""
+    points = {}
+    for source in sources:
+        rows = [*source['trades'], *source.get('closing', ())]
+        if any(points.setdefault(row[4], row[:5]) != row[:5] for row in rows):
+            return False
+    rows = [points[total] for total in sorted(points)]
+    return (bool(rows) and rows[0][4] == rows[0][2] and rows[-1][0] > end * _NS
+            and all(a[0] <= b[0] and b[4] - b[2] == a[4] for a, b in zip(rows, rows[1:])))
 
 
 def _rows_sha(rows):

@@ -70,6 +70,7 @@ class GapObserver:
         self.snapshot={};self.work=None;self.key=None;self.last_run=0
         self.ready=False;self.error=None
         self.writer_hold=None
+        self.progress={}  # Used only by the one scan in flight.
 
     def check_writer(self):
         if self.writer_hold:raise CoverageDeferredForWriter(self.writer_hold)
@@ -145,7 +146,7 @@ class GapObserver:
         future=Future();self.last_run=time.monotonic();self.key=key;self.work=future
         def scan():
             try:
-                result=observe(*args,check_writer=self.check_writer)
+                result=observe(*args,check_writer=self.check_writer,progress=self.progress)
                 self.check_writer()
                 if target and result['state']!='CALENDAR_UNKNOWN':
                     try:result['_verified_range']=verified_range(args[0],target,projected)
